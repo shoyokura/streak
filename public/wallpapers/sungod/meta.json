@@ -1,0 +1,29 @@
+{
+ "id": "sungod",
+ "kind": "video",
+ "title": "Sun God",
+ "fx": 0.58,
+ "fy": 0.5,
+ "w": 2560,
+ "h": 1440,
+ "dur": 7.0,
+ "lqip": "data:image/webp;base64,UklGRu4AAABXRUJQVlA4IOIAAADwBQCdASogABIAPu1oqk8ppiOiMBgIATAdiUAWHjUCPzJBymafTeio3x7Z2wYdqJieNdZ46C/2AAD+8q8uDJ6Z+jjUVce15zkRITl8iyck5n/qNuJJzysrSGFg7dgGhOdxb+VqQhE4aNJq19DHVyq/P2tK3Nt4FGZYoXwqXcDoYQio7gWTp0AqpoM5Pu4KhhCirXgdXPPVCmjbW1D10japabsqVHanLcyYU8MQcc+VPl0EI5pTe2SyyTNpEmxNJ8soLQERdZyya7RiN3g0jCbojrhK8li4YVi4r0PvUGognAAA",
+ "palette": {
+  "accent": "#5f82dd",
+  "ink": "#070c1a",
+  "mode": "dark",
+  "lum": 0.387
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 1963311,
+  "d.webp": 85082,
+  "m.mp4": 980059,
+  "m.webp": 58702
+ }
+}

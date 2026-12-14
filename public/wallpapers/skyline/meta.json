@@ -1,0 +1,29 @@
+{
+ "id": "skyline",
+ "kind": "video",
+ "title": "Midnight Skyline",
+ "fx": 0.4,
+ "fy": 0.5,
+ "w": 3840,
+ "h": 2160,
+ "dur": 11.07,
+ "lqip": "data:image/webp;base64,UklGRsYAAABXRUJQVlA4ILoAAABwBQCdASogABIAPu1qqk8ppiOiMBgIATAdiUAWnsSSAlQao7BVifYqYSbuSQdR6+0YuOkgAP7r/h5xSRi4VBj/ODpRh4Z5hQ6A2BQmtuU8pe8ongwX838uaOx6O7/xWKTTZUaXi+t3hn/3gZ/cF/YokAPpUv02Gry+8e6q7h6cX8j/ETax4zihJPUAA2LRg9ynbwuDz2Q4+hZ/olHDjt2zxFhYpAzY8TRmJnumKtPgvyDATPsudLywAAA=",
+ "palette": {
+  "accent": "#5f8fdd",
+  "ink": "#010102",
+  "mode": "dark",
+  "lum": 0.184
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 1432936,
+  "d.webp": 159684,
+  "m.mp4": 678164,
+  "m.webp": 84016
+ }
+}

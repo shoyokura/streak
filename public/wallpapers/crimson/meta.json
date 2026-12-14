@@ -1,0 +1,29 @@
+{
+ "id": "crimson",
+ "kind": "video",
+ "title": "Crimson Strike",
+ "fx": 0.55,
+ "fy": 0.5,
+ "w": 2560,
+ "h": 1440,
+ "dur": 8.3,
+ "lqip": "data:image/webp;base64,UklGRrwAAABXRUJQVlA4ILAAAABQBQCdASogABIAPu1mq0+ppaOiMBgIATAdiWYAs4ARViHJsbWS9L/+dVYEl7W9nct+zgAA/t2tzcJBE7oJYVKg+/S85o/Zc3mANDzaAMx2rr7gpFC8QhYP4yNw39QA8SFZN3x4Dn3I7UTsao8/uCO2Dfjf6L8f6JbN5oLJyTtTpFKXHhifDI2MvuAT8GE2f/gDa5YwJXiDMboRUncasMw+5iIwzPkJmwNCIhf8AdrwAA==",
+ "palette": {
+  "accent": "#e15a77",
+  "ink": "#07040b",
+  "mode": "dark",
+  "lum": 0.182
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 2590873,
+  "d.webp": 99450,
+  "m.mp4": 1356576,
+  "m.webp": 53010
+ }
+}

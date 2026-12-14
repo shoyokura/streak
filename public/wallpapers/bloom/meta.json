@@ -1,0 +1,29 @@
+{
+ "id": "bloom",
+ "kind": "video",
+ "title": "Silent Bloom",
+ "fx": 0.42,
+ "fy": 0.5,
+ "w": 3840,
+ "h": 2160,
+ "dur": 19.53,
+ "lqip": "data:image/webp;base64,UklGRqwAAABXRUJQVlA4IKAAAABQBQCdASogABIAPu1qsFAppaSiqAqpMB2JZwDJEYxsZmmiN7EB9UGnFjy8k12aewOdZYAA/usxE7HL8YtzTIPFW6k7HrJxTN5NPwEmX+L8Uco9L+NidlaQN2fD58Fhjg2focB3lgLLFm/8BIwuPE5W+bXv/4TeWlbgX2r3YuKe8v2XpOKXgDGlwEI8LYA30k6+EzRI4FNXRs7/r2U4ZiAA",
+ "palette": {
+  "accent": "#73fbfb",
+  "ink": "#292022",
+  "mode": "light",
+  "lum": 0.789
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 2656317,
+  "d.webp": 98788,
+  "m.mp4": 1122985,
+  "m.webp": 53540
+ }
+}

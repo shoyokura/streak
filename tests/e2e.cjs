@@ -1,0 +1,352 @@
+// End-to-end test against a running local server (`npm run dev`) plus
+// tests/mock-github.cjs. Uses Playwright with Chrome's virtual authenticator,
+// so passkey registration/sign-in are real WebAuthn ceremonies.
+//   node tests/mock-github.cjs &  npm run dev &  node tests/e2e.cjs [screenshotDir]
+const { chromium, devices } = require('playwright');
+const assert = require('assert/strict');
+const crypto = require('crypto');
+const fs = require('fs');
+
+const BASE = process.env.BASE || 'http://127.0.0.1:8787';
+const SHOTS = process.argv[2] || null;
+const CODE = process.env.SETUP_CODE || 'local-test-code';
+const HOOK = process.env.MEDIA_HOOK_SECRET || 'local-hook-secret';
+const TONE = process.env.TONE || '/tmp/tone.mp3';   // any 30–60 s MP3
+const results = [];
+const ok = (name) => { results.push(name); console.log('  ✓', name); };
+const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.png` });
+
+(async () => {
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const errors = [];
+  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/40[13]|409|400|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
+
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  watch(page, 'desktop');
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+
+  const post = (path, body) => page.evaluate(async ([path, body]) => {
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  }, [path, body]);
+  const state = () => page.evaluate(() => fetch('/api/state').then((r) => r.json()));
+
+  await page.goto(BASE);
+  await page.waitForTimeout(2500);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+  ok('dashboard fits one screen (no scroll)');
+
+  // ── security ─────────────────────────────────────────────────────────
+  assert.equal((await post('/api/checkin', { habitId: 1 })).status, 401);
+  assert.equal((await post('/api/admin/habits', { name: 'x', confirm: 'PERMANENT' })).status, 401);
+  const xs = await fetch(BASE + '/api/checkin', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(xs.status, 403);
+  ok('writes refused without a trusted device; cross-site POST refused');
+
+  // ── music ────────────────────────────────────────────────────────────
+  await page.waitForFunction(() => window.SHOYO_MUSIC && !window.SHOYO_MUSIC.audio.paused && window.SHOYO_MUSIC.audio.currentTime > 0.5, null, { timeout: 15000 });
+  const m1 = await page.evaluate(() => { const a = window.SHOYO_MUSIC.audio; return { t: a.currentTime, ranges: a.buffered.length, ahead: a.buffered.end(a.buffered.length - 1) - a.currentTime }; });
+  assert.equal(m1.ranges, 1, 'one contiguous buffer (no gaps between segments)');
+  assert.ok(m1.ahead > 15 && m1.ahead < 45, 'buffers ~30 s ahead, not the whole file: ' + m1.ahead);
+  ok(`music streams gaplessly (1 contiguous range, ${m1.ahead.toFixed(0)} s ahead)`);
+
+  // ── passkey: setup code + registration ───────────────────────────────
+  await page.click('#lockBtn');
+  await page.fill('#aReg input[name=code]', 'wrong-code');
+  await page.click('#aReg button[type=submit]');
+  await page.waitForFunction(() => /not right/.test(document.getElementById('toast').textContent));
+  ok('wrong setup code rejected');
+  await page.fill('#aReg input[name=code]', CODE);
+  await page.click('#aReg button[type=submit]');
+  await page.waitForFunction(() => window.SHOYO.state.authed === true, null, { timeout: 10000 });
+  ok('passkey created with setup code; device trusted');
+
+  // ── admin (SPA: music must keep playing) ─────────────────────────────
+  const tBefore = await page.evaluate(() => window.SHOYO_MUSIC.audio.currentTime);
+  await page.click('#navBtn');
+  await page.waitForSelector('.admin #hf');
+  await page.waitForTimeout(1200);
+  const music2 = await page.evaluate(() => ({ playing: !window.SHOYO_MUSIC.audio.paused, t: window.SHOYO_MUSIC.audio.currentTime }));
+  assert.ok(music2.playing && music2.t > tBefore, 'music continued into admin');
+  ok('music keeps playing when navigating to /admin');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+  await shot(page, 'admin-habits');
+
+  async function createHabit({ icon, name, target, start, skipToday, ms = [] }) {
+    await page.click('[data-tab=habits]');
+    await page.fill('#hf input[name=icon]', icon);
+    await page.fill('#hf input[name=name]', name);
+    await page.fill('#hf input[name=target]', target);
+    if (start) await page.fill('#hf input[name=start]', start);
+    if (skipToday) {
+      const st = await state();
+      const [y, mo, d] = st.today.split('-').map(Number);
+      const idx = (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() + 6) % 7;
+      await page.click(`[data-day="${idx}"]`);
+    }
+    for (let i = 0; i < ms.length; i++) {
+      if (i > 0) await page.click('#addMs');
+      await page.fill(`[data-ms="${i}"][data-k=days]`, String(ms[i][0]));
+      await page.fill(`[data-ms="${i}"][data-k=reward]`, ms[i][1]);
+    }
+    await page.click('#hf button[type=submit]');
+    await page.waitForSelector('#go');
+    if (name === 'DSA') await shot(page, 'admin-confirm');
+    await page.click('#go');
+    await page.waitForFunction((n) => window.SHOYO.state.habits.some((h) => h.name === n), name);
+  }
+  await createHabit({ icon: '💻', name: 'DSA', target: '2 problems, no hints', ms: [[1, 'Favourite meal'], [3, 'Watch a movie'], [15, 'New headphones']] });
+  await createHabit({ icon: '🏋️', name: 'Gym', target: 'Strength session', skipToday: true });
+  const tomorrow = await page.evaluate(() => { const [y, m, d] = window.SHOYO.state.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10); });
+  await createHabit({ icon: '📖', name: 'Reading', target: '20 pages', start: tomorrow });
+  await createHabit({ icon: '🗣️', name: 'Communication', target: '1 voice note, 5 min', ms: [[7, 'Café visit']] });
+  ok('habits created through the confirmation dialog (every day, rest day, future start)');
+
+  const yesterday = await page.evaluate(() => { const [y, m, d] = window.SHOYO.state.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10); });
+  const back = await post('/api/admin/habits', { name: 'Backdated', icon: '⏪', startDay: yesterday, weekdays: 127, confirm: 'PERMANENT' });
+  assert.equal(back.status, 400);
+  const noConfirm = await post('/api/admin/habits', { name: 'Sneaky', icon: '🙈', startDay: tomorrow, weekdays: 127 });
+  assert.equal(noConfirm.status, 400);
+  ok('back-dated start and unconfirmed creation refused');
+
+  // ── dashboard: hold to complete → reward unlock ──────────────────────
+  await page.click('#navBtn');
+  await page.waitForSelector('#dash:not([hidden]) .habit');
+  await page.waitForTimeout(600);
+  assert.equal((await page.textContent('#count')).replace(/\s/g, ''), '0/2');
+  await shot(page, 'dashboard-before');
+  const dsa = page.locator('.habit', { hasText: 'DSA' }).locator('.chk');
+  const box = await dsa.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down(); await page.waitForTimeout(250); await page.mouse.up();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.habit', { hasText: 'DSA' }).getAttribute('class').then((c) => c.includes('done')), false);
+  ok('a short tap does not complete (hold required)');
+  await page.mouse.down(); await page.waitForTimeout(800); await page.mouse.up();
+  await page.waitForSelector('#cele:not([hidden]) #celeOk', { timeout: 8000 });
+  assert.match(await page.textContent('#celeCard'), /Favourite meal/);
+  await page.waitForTimeout(700);
+  await shot(page, 'reward-unlock');
+  ok('hold-to-complete checks in and unlocks Level 1 with a celebration');
+  await page.click('#celeOk');
+  await page.waitForTimeout(1800);
+  assert.equal((await page.textContent('#count')).replace(/\s/g, ''), '1/2');
+  assert.equal((await page.locator('.habit', { hasText: 'DSA' }).locator('.num').textContent()).slice(0, 2), '01');
+
+  const again = await post('/api/checkin', { habitId: (await state()).habits.find((h) => h.name === 'DSA').id });
+  assert.equal(again.body.fresh, false); assert.equal(again.body.unlocked.length, 0); assert.equal(again.body.streak.current, 1);
+  ok('second check-in the same day changes nothing (no double count, no duplicate reward)');
+
+  const st1 = await state();
+  const gym = st1.habits.find((h) => h.name === 'Gym'), reading = st1.habits.find((h) => h.name === 'Reading');
+  assert.equal((await post('/api/checkin', { habitId: gym.id })).status, 409);
+  assert.equal((await post('/api/checkin', { habitId: reading.id })).status, 409);
+  ok('rest-day and not-yet-started check-ins refused');
+
+  const comm = st1.habits.find((h) => h.name === 'Communication');
+  const burst = await page.evaluate(async (id) => {
+    const rs = await Promise.all(Array.from({ length: 12 }, () => fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ habitId: id }) }).then((r) => r.json())));
+    return rs.filter((r) => r.fresh).length;
+  }, comm.id);
+  assert.equal(burst, 1);
+  const st2 = await state();
+  assert.equal(st2.habits.find((h) => h.name === 'Communication').total, 1);
+  ok('12 simultaneous check-ins → exactly one recorded');
+
+  const dsaId = st2.habits.find((h) => h.name === 'DSA').id;
+  assert.equal((await post('/api/admin/milestones', { habitId: dsaId, days: 1, reward: 'Cheat' })).status, 400);
+  assert.equal((await post('/api/admin/milestones', { habitId: dsaId, days: 3, reward: 'Dup' })).status, 409);
+  assert.equal((await post('/api/admin/milestones', { habitId: dsaId, days: 30, reward: 'Buy new clothes' })).status, 201);
+  ok('reward levels: must exceed current streak, no duplicates, append works');
+
+  // ── habit modal ──────────────────────────────────────────────────────
+  await page.reload(); await page.waitForTimeout(1500);
+  await page.click('.habit:has-text("DSA") .open');
+  await page.waitForSelector('.scrim.open .stats');
+  await page.waitForTimeout(1200);
+  const sheetText = await page.textContent('#sheet');
+  assert.match(sheetText, /Watch a movie/); assert.match(sheetText, /2 days to go/); assert.match(sheetText, /Unlocked/);
+  assert.equal(await page.evaluate(() => { const s = document.getElementById('sheet'); return s.scrollHeight <= s.clientHeight + 1; }), true);
+  await shot(page, 'habit-modal');
+  ok('habit modal: progress to next reward, remaining days, unlocked history; fits without scrolling');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  await shot(page, 'dashboard-desktop');
+
+  // ── wallpapers: shuffle, upload, hook ────────────────────────────────
+  await page.evaluate(() => { localStorage.removeItem('shoyo.bag'); localStorage.removeItem('shoyo.last'); });
+  await page.reload(); await page.waitForTimeout(1500);
+  const w1 = await page.evaluate(() => window.SHOYO.current.id);
+  await page.click('#shuffle'); await page.waitForTimeout(2200);
+  const w2 = await page.evaluate(() => window.SHOYO.current.id);
+  assert.notEqual(w1, w2);
+  const seen = new Set([w1, w2]);
+  for (let i = 0; i < 3; i++) { await page.click('#shuffle'); await page.waitForTimeout(400); seen.add(await page.evaluate(() => window.SHOYO.current.id)); }
+  assert.equal(seen.size, 5);
+  ok('shuffle cycles through all 5 themes without repeats');
+
+  await page.goto(BASE + '/admin'); await page.waitForTimeout(1200);
+  await page.click('[data-tab=themes]'); await page.waitForSelector('.tcard[data-m]');
+  await page.waitForTimeout(800);
+  await shot(page, 'admin-themes');
+  await page.setInputFiles('#file', '/home/user/streak/public/wallpapers/bloom/d.webp');
+  await page.waitForSelector('#send');
+  await page.click('#fp', { position: { x: 60, y: 40 } });
+  await page.fill('#tt', 'Test Upload');
+  await shot(page, 'admin-upload');
+  await page.click('#send');
+  await page.waitForFunction(() => window.SHOYO.state.media.some((m) => m.title === 'Test Upload' && m.status === 'processing'), null, { timeout: 10000 });
+  const glog = await (await fetch('http://127.0.0.1:8799/__log')).json();
+  const disp = glog.filter((l) => l.url.endsWith('/dispatches')).pop();
+  assert.ok(glog.some((l) => l.url.includes('/assets?name=') && l.bytes > 1000 && l.auth === 'Bearer test-token'));
+  assert.equal(disp.json.inputs.op, 'add'); assert.equal(disp.json.inputs.title, 'Test Upload');
+  ok('upload: file sent to GitHub release inbox, workflow dispatched, shown as processing');
+
+  const id = disp.json.inputs.id;
+  const hookBody = JSON.stringify({ id, status: 'built', meta: { palette: { mode: 'light', accent: '#c41e3a', accent2: '#333333', tint: '#f6f2ec' }, lqip: null, dur: 0 } });
+  const bad = await fetch(BASE + '/api/hooks/media', { method: 'POST', headers: { 'x-shoyo-signature': 'nope' }, body: hookBody });
+  assert.equal(bad.status, 401);
+  const sig = crypto.createHmac('sha256', HOOK).update(hookBody).digest('hex');
+  const good = await fetch(BASE + '/api/hooks/media', { method: 'POST', headers: { 'x-shoyo-signature': sig }, body: hookBody });
+  assert.equal(good.status, 200);
+  assert.equal((await state()).media.find((m) => m.id === id).status, 'built');
+  ok('media hook: unsigned refused, signed accepted (built → live after deploy)');
+  const rm = await post(`/api/admin/media/${id}/remove`, {});
+  assert.equal(rm.status, 200);
+
+  // ── music library: upload a song, process it, play it, chain, pin ────
+  await page.click('[data-tab=music]');
+  await page.waitForSelector('#tl li[data-t=acoustic]');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+  await shot(page, 'admin-music');
+  const wrongKind = await page.evaluate(async () => {
+    const img = await (await fetch('/wallpapers/bloom/d.webp')).blob();
+    const r = await fetch('/api/admin/media', { method: 'POST', headers: { 'x-kind': 'audio', 'x-title': 'nope' }, body: img });
+    return r.status;
+  });
+  assert.equal(wrongKind, 415);
+  await page.setInputFiles('#afile', TONE);
+  await page.waitForSelector('#send');
+  await page.fill('#tt', 'Test Tone');
+  await shot(page, 'admin-music-upload');
+  await page.click('#send');
+  await page.waitForFunction(() => window.SHOYO.state.tracks.some((t) => t.title === 'Test Tone' && t.status === 'processing'), null, { timeout: 10000 });
+  const glog2 = await (await fetch('http://127.0.0.1:8799/__log')).json();
+  const disp2 = glog2.filter((l) => l.url.endsWith('/dispatches')).pop();
+  assert.equal(disp2.json.inputs.kind, 'audio'); assert.equal(disp2.json.inputs.ext, '.mp3');
+  ok('song upload: audio accepted, image refused for music, workflow dispatched with kind=audio');
+
+  // Do what the GitHub Action does: process with media.py, then sign the hook.
+  const tid = disp2.json.inputs.id;
+  require('child_process').execFileSync('python3', [__dirname + '/../scripts/media.py', TONE, `${__dirname}/../dist/music/${tid}`, '--id', tid, '--title', 'Test Tone']);
+  const tmeta = JSON.parse(fs.readFileSync(`${__dirname}/../dist/music/${tid}/meta.json`, 'utf8'));
+  const tBody = JSON.stringify({ id: tid, kind: 'audio', status: 'built', meta: tmeta });
+  const tHook = await fetch(BASE + '/api/hooks/media', { method: 'POST', headers: { 'x-shoyo-signature': crypto.createHmac('sha256', HOOK).update(tBody).digest('hex') }, body: tBody });
+  assert.equal(tHook.status, 200);
+  let tStatus;
+  for (let i = 0; i < 20 && tStatus !== 'live'; i++) { await page.waitForTimeout(500); tStatus = (await state()).tracks.find((t) => t.id === tid).status; }
+  assert.equal(tStatus, 'live');
+  ok('song processed into pieces; hook marks it built; live once its files are served');
+
+  await page.evaluate(() => window.SHOYO.refresh());
+  await page.waitForSelector(`#tl li[data-t="${tid}"]`);
+  await page.click(`#tl li[data-t="${tid}"]`);
+  await page.click('#play');
+  await page.waitForFunction((id) => window.SHOYO_MUSIC.current()?.id === id && !window.SHOYO_MUSIC.audio.paused, tid, { timeout: 10000 });
+  const tPos = await page.evaluate(() => window.SHOYO_MUSIC.audio.currentTime);
+  await page.waitForTimeout(1500);
+  assert.ok(await page.evaluate((t0) => window.SHOYO_MUSIC.audio.currentTime > t0 + 0.8, tPos));
+  ok('Play now switches to the chosen song immediately (random point)');
+
+  // Let the 31 s test song run out (4× speed): the next song must follow with no gap.
+  await page.evaluate(() => { window.__stalls = 0; const a = window.SHOYO_MUSIC.audio; a.addEventListener('waiting', () => window.__stalls++); a.playbackRate = 4; });
+  await page.waitForFunction(() => window.SHOYO_MUSIC.current()?.id === 'acoustic', null, { timeout: 30000 });
+  await page.waitForTimeout(2000);
+  const chain = await page.evaluate(() => { const a = window.SHOYO_MUSIC.audio; a.playbackRate = 1; return { paused: a.paused, stalls: window.__stalls, ranges: a.buffered.length }; });
+  assert.equal(chain.paused, false); assert.equal(chain.stalls, 0, 'no stall at the change of song');
+  ok(`end of a song → next random song, gapless (${chain.ranges} buffered range, 0 stalls)`);
+
+  assert.equal((await post('/api/admin/settings', { musicMode: 'fixed', musicId: 'nope' })).status, 400);
+  assert.equal((await post('/api/admin/settings', { musicMode: 'fixed', musicId: tid })).status, 200);
+  await page.goto(BASE); await page.waitForTimeout(800);
+  await page.mouse.click(5, 450);
+  await page.waitForFunction((id) => window.SHOYO_MUSIC?.current()?.id === id && !window.SHOYO_MUSIC.audio.paused, tid, { timeout: 10000 });
+  assert.equal(await page.isVisible('#mNext'), true);
+  ok('pinned song plays on every visit; next-track button shown with 2+ songs');
+  await page.click('#mNext');
+  await page.waitForFunction(() => window.SHOYO_MUSIC.current()?.id === 'acoustic', null, { timeout: 10000 });
+  ok('next-track button skips to another song');
+  assert.equal((await post(`/api/admin/tracks/${tid}/remove`, {})).status, 200);
+  const st3 = await state();
+  assert.equal(st3.tracks.some((t) => t.id === tid), false); assert.equal(st3.settings.musicMode, 'random');
+  ok('removing the pinned song returns to random');
+  fs.rmSync(`${__dirname}/../dist/music/${tid}`, { recursive: true, force: true });
+
+  // ── fixed light theme (Silent Bloom) ─────────────────────────────────
+  assert.equal((await post('/api/admin/settings', { themeMode: 'fixed', themeId: 'bloom' })).status, 200);
+  await page.goto(BASE); await page.waitForTimeout(3000);
+  assert.equal(await page.evaluate(() => window.SHOYO.current.id), 'bloom');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.mode), 'light');
+  await shot(page, 'dashboard-light');
+  ok('fixed theme applies on every visit (light mode)');
+  await post('/api/admin/settings', { themeMode: 'random' });
+
+  // ── mobile ───────────────────────────────────────────────────────────
+  const storage = await ctx.storageState();
+  for (const [name, dev] of [['iphone', devices['iPhone 13']], ['small', { viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
+    const mctx = await browser.newContext({ ...dev, storageState: storage });
+    const mp = await mctx.newPage(); watch(mp, name);
+    await mp.goto(BASE); await mp.waitForTimeout(3000);
+    assert.equal(await mp.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+    await shot(mp, `mobile-${name}`);
+    await mp.tap('.habit:has-text("DSA") .open'); await mp.waitForTimeout(1300);
+    assert.equal(await mp.evaluate(() => { const s = document.getElementById('sheet'); return s.scrollHeight <= s.clientHeight + 1 && s.getBoundingClientRect().top >= 0; }), true);
+    await shot(mp, `mobile-${name}-modal`);
+    await mp.goto(BASE + '/admin'); await mp.waitForTimeout(1500);
+    assert.equal(await mp.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+    await shot(mp, `mobile-${name}-admin`);
+    // Every visible control on every tab (and both columns) must be inside the panel.
+    const clipped = () => mp.evaluate(() => {
+      const pr = document.getElementById('panel').getBoundingClientRect();
+      return [...document.querySelectorAll('#panel button, #panel input, #panel select, #panel label.drop')]
+        .filter((e) => e.offsetParent && e.getBoundingClientRect().height > 0)
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > pr.bottom + 1 || r.top < pr.top - 1; })
+        .map((e) => e.id || e.textContent.trim().slice(0, 20) || e.name);
+    });
+    for (const t of ['habits', 'rewards', 'themes', 'music', 'devices']) {
+      await mp.tap(`[data-tab=${t}]`); await mp.waitForTimeout(700);
+      for (const sideIdx of [0, 1]) {
+        if (await mp.$(`[data-side="${sideIdx}"]`)) { await mp.tap(`[data-side="${sideIdx}"]`); await mp.waitForTimeout(400); }
+        assert.deepEqual(await clipped(), [], `${name} ${t} column ${sideIdx}: controls cut off`);
+        if (t === 'habits' && sideIdx === 0 && await mp.isVisible('#stepNext')) {
+          await mp.fill('#hf input[name=icon]', '🧘'); await mp.fill('#hf input[name=name]', 'Stretch');
+          await mp.tap('#stepNext'); await mp.waitForTimeout(300);
+          assert.equal(await mp.isVisible('#create'), true);
+          assert.deepEqual(await clipped(), [], `${name} habit form step 2: controls cut off`);
+          await shot(mp, `mobile-${name}-admin-step2`);
+        }
+      }
+      if (t === 'music') await shot(mp, `mobile-${name}-music`);
+    }
+    await mctx.close();
+  }
+  ok('mobile (390×844 and 360×640): dashboard, modal and every admin tab fit, nothing cut off');
+
+  // ── sign out, then sign back in with the passkey ─────────────────────
+  await page.goto(BASE); await page.waitForTimeout(1200);
+  assert.equal((await post('/api/auth/logout', {})).status, 200);
+  assert.equal((await post('/api/checkin', { habitId: dsaId })).status, 401);
+  await page.reload(); await page.waitForTimeout(1200);
+  await page.click('#lockBtn');
+  await page.click('#aLogin');
+  await page.waitForFunction(() => window.SHOYO.state.authed === true, null, { timeout: 10000 });
+  ok('signed out → refused; signed back in with the passkey (no code needed)');
+
+  assert.deepEqual(errors, []);
+  ok('no JavaScript errors');
+  await browser.close();
+  console.log(`\n${results.length} checks passed`);
+})().catch((e) => { console.error('\nFAILED:', e); process.exit(1); });

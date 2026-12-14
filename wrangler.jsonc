@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shoyo",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Pages and the API go through the Worker; everything else is served
+    // straight from Cloudflare's edge as static files.
+    "run_worker_first": ["/", "/admin", "/admin/*", "/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "shoyo",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GITHUB_REPO": "shoyokura/streak",
+    "GITHUB_BRANCH": "main"
+  },
+  "observability": { "enabled": true }
+  // Secrets (never in code): SETUP_CODE, GITHUB_TOKEN, MEDIA_HOOK_SECRET
+}

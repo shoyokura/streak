@@ -1,0 +1,29 @@
+{
+ "id": "hollow",
+ "kind": "video",
+ "title": "Hollow Eyes",
+ "fx": 0.5,
+ "fy": 0.5,
+ "w": 2560,
+ "h": 1440,
+ "dur": 17.27,
+ "lqip": "data:image/webp;base64,UklGRtYAAABXRUJQVlA4IMoAAAAwBQCdASogABIAPu1oq08ppiOiMBgIATAdiWkAACbf8oLQSFsEqBz93QZeal/6V16kAAD+0CxU3JGA1YmhNq8+LZl/pTdGuDspsc4X4sEQP6ZSDpMoh7kYg9whj9HgUbKxJlar1E2aEdm4W5xGfAjQWNS/twvJ3ebMqQhD2YjbuLOE6iJtiBc1cZVwpBP/Ug7sjIwXubdlQEv8Q5rbwgF5W8+MS09+VRWfB0AZM4eV/94jRSOyiV5erggs884Q6AYa9BLgwgbgAAAA",
+ "palette": {
+  "accent": "#9e5fdd",
+  "ink": "#010001",
+  "mode": "dark",
+  "lum": 0.356
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 5257816,
+  "d.webp": 119786,
+  "m.mp4": 3118348,
+  "m.webp": 85392
+ }
+}

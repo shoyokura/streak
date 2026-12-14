@@ -1,0 +1,112 @@
+# Processes an uploaded wallpaper or song into web-ready files and commits them.
+# Started by the SHOYO Worker (workflow_dispatch) after an upload from /admin.
+# The commit then triggers the normal Cloudflare deploy, and the Worker marks
+# the item live as soon as its files are being served.
+name: media
+
+on:
+  workflow_dispatch:
+    inputs:
+      op:    { description: 'add or remove', required: true, type: choice, options: [add, remove] }
+      kind:  { description: 'image, video or audio', required: false, default: 'image' }
+      id:    { description: 'item id', required: true }
+      asset: { description: 'release asset id (add)', required: false, default: '' }
+      ext:   { description: 'file extension (add)', required: false, default: '' }
+      fx:    { description: 'focal x 0..1', required: false, default: '0.5' }
+      fy:    { description: 'focal y 0..1', required: false, default: '0.5' }
+      title: { description: 'title', required: false, default: '' }
+
+permissions:
+  contents: write
+
+concurrency:
+  group: media            # one at a time, so commits never race
+  cancel-in-progress: false
+
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Inputs only ever reach the shell as environment variables (no ${{ }} in scripts).
+      OP: ${{ inputs.op }}
+      KIND: ${{ inputs.kind }}
+      ID: ${{ inputs.id }}
+      ASSET: ${{ inputs.asset }}
+      EXT: ${{ inputs.ext }}
+      FX: ${{ inputs.fx }}
+      FY: ${{ inputs.fy }}
+      TITLE: ${{ inputs.title }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SITE_URL: ${{ vars.SITE_URL }}
+      HOOK_SECRET: ${{ secrets.MEDIA_HOOK_SECRET }}
+    steps:
+      - name: Check inputs
+        run: |
+          [[ "$ID" =~ ^[a-z0-9-]{1,48}$ ]] || { echo "bad id"; exit 1; }
+          [[ "$KIND" =~ ^(image|video|audio)$ ]] || { echo "bad kind"; exit 1; }
+          if [ "$OP" = add ]; then
+            [[ "$ASSET" =~ ^[0-9]{1,20}$ ]] || { echo "bad asset"; exit 1; }
+            [[ "$EXT" =~ ^\.(jpg|png|webp|avif|mp4|mov|webm|mp3|m4a|aac|wav|ogg|flac)$ ]] || { echo "bad ext"; exit 1; }
+            [[ "$FX" =~ ^[0-9.]{1,8}$ && "$FY" =~ ^[0-9.]{1,8}$ ]] || { echo "bad focal point"; exit 1; }
+          fi
+          if [ "$KIND" = audio ]; then echo "DIR=public/music/$ID" >> "$GITHUB_ENV"; else echo "DIR=public/wallpapers/$ID" >> "$GITHUB_ENV"; fi
+
+      - uses: actions/checkout@v4
+
+      - name: Install ffmpeg and Pillow
+        if: inputs.op == 'add'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install --quiet pillow
+
+      - name: Download the upload
+        if: inputs.op == 'add'
+        run: |
+          mkdir -p "$RUNNER_TEMP/in"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/$REPO/releases/assets/$ASSET" -o "$RUNNER_TEMP/in/src$EXT"
+          ls -l "$RUNNER_TEMP/in"
+
+      - name: Process
+        if: inputs.op == 'add'
+        run: python3 scripts/media.py "$RUNNER_TEMP/in/src$EXT" "$DIR" --id "$ID" --fx "$FX" --fy "$FY" --title "$TITLE"
+
+      - name: Remove files
+        if: inputs.op == 'remove'
+        run: |
+          if [ -d "$DIR" ]; then git rm -r -q "$DIR"; else echo "nothing to remove"; fi
+
+      - name: Commit and push
+        run: |
+          git config user.name "shoyo-media"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "$DIR" 2>/dev/null || true
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          if [ "$OP" = add ]; then git commit -q -m "media: add $KIND $ID"; else git commit -q -m "media: remove $ID"; fi
+          for i in 1 2 3 4; do
+            git push -q && exit 0
+            sleep $((i * 5)); git pull -q --rebase
+          done
+          exit 1
+
+      - name: Tell SHOYO it is ready
+        if: inputs.op == 'add' && env.SITE_URL != '' && env.HOOK_SECRET != ''
+        run: |
+          body=$(jq -cn --arg id "$ID" --arg kind "$KIND" --slurpfile meta "$DIR/meta.json" '{id:$id, kind:$kind, status:"built", meta:$meta[0]}')
+          sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" -hex | sed 's/^.* //')
+          curl -fsS --retry 3 -X POST "$SITE_URL/api/hooks/media" -H "content-type: application/json" -H "x-shoyo-signature: $sig" --data-raw "$body"
+
+      - name: Report failure
+        if: failure() && inputs.op == 'add' && env.SITE_URL != '' && env.HOOK_SECRET != ''
+        run: |
+          body=$(jq -cn --arg id "$ID" --arg kind "$KIND" '{id:$id, kind:$kind, status:"failed", error:"Processing failed. Check the media workflow log on GitHub."}')
+          sig=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" -hex | sed 's/^.* //')
+          curl -fsS --retry 3 -X POST "$SITE_URL/api/hooks/media" -H "content-type: application/json" -H "x-shoyo-signature: $sig" --data-raw "$body" || true
+
+      - name: Delete the upload from the inbox
+        if: always() && inputs.op == 'add'
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/releases/assets/$ASSET" || true

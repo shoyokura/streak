@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SHOYO 翔陽</title>
+<meta name="description" content="SHOYO — a personal daily ritual.">
+<meta name="theme-color" content="#08090d">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SHOYO">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preload" href="/fonts/zenkaku-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/shippori-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/yuji-jp.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+<script id="boot" type="application/json"></script>
+<script>
+/* Runs before first paint: choose today's wallpaper/theme so the right colours
+   and image are there immediately (no flash, no layout shift). */
+(function () {
+  var B = window.__B = JSON.parse(document.getElementById('boot').textContent || '{}');
+  var live = (B.media || []).filter(function (m) { return m.status === 'live'; });
+  var pick = null, ls = null;
+  try { ls = window.localStorage; } catch (e) {}
+  if (B.settings && B.settings.themeMode === 'fixed') {
+    pick = live.filter(function (m) { return m.id === B.settings.themeId; })[0] || null;
+  }
+  if (!pick && live.length) {
+    // Shuffle bag: every wallpaper shows once before any repeats.
+    var ids = live.map(function (m) { return m.id; }), bag = [];
+    try { bag = JSON.parse(ls.getItem('shoyo.bag') || '[]'); } catch (e) {}
+    bag = bag.filter(function (id) { return ids.indexOf(id) >= 0; });
+    if (!bag.length) {
+      bag = ids.slice();
+      for (var i = bag.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+      var last = ls && ls.getItem('shoyo.last');
+      if (bag.length > 1 && bag[0] === last) bag.push(bag.shift());
+    }
+    var id = bag.shift();
+    try { ls.setItem('shoyo.bag', JSON.stringify(bag)); ls.setItem('shoyo.last', id); } catch (e) {}
+    pick = live.filter(function (m) { return m.id === id; })[0];
+  }
+  window.__W = pick;
+  var r = document.documentElement;
+  function rgb(h) { h = h.replace('#', ''); return parseInt(h.slice(0, 2), 16) + ' ' + parseInt(h.slice(2, 4), 16) + ' ' + parseInt(h.slice(4, 6), 16); }
+  if (pick) {
+    var p = pick.palette;
+    r.dataset.mode = p.mode;
+    r.style.setProperty('--accent', rgb(p.accent));
+    r.style.setProperty('--accent2', rgb(p.accent2));
+    r.style.setProperty('--tint', rgb(p.tint));
+    var portrait = innerWidth / innerHeight < 0.8;
+    var l = document.createElement('link');
+    l.rel = 'preload'; l.as = 'image'; l.fetchPriority = 'high';
+    l.href = pick.base + (portrait ? 'm.webp' : 'd.webp');
+    document.head.appendChild(l);
+  }
+  if (location.pathname.indexOf('/admin') === 0) r.dataset.view = 'admin';
+})();
+</script>
+</head>
+<body>
+<div class="stage" id="stage" aria-hidden="true">
+  <div class="layer on" id="L0"><img alt="" decoding="async"></div>
+  <div class="layer" id="L1"><img alt="" decoding="async"></div>
+  <div class="shade"></div>
+  <canvas id="fx"></canvas>
+  <div class="grain"></div>
+</div>
+
+<div class="side side-l" aria-hidden="true" lang="ja">継続は力なり</div>
+<div class="side side-r" aria-hidden="true" lang="ja" id="sideDate"></div>
+
+<div class="app" id="app">
+  <header class="top">
+    <div class="music" id="music">
+      <button class="pill" id="mBtn" aria-label="Play music" aria-pressed="false">
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="mlabel" lang="ja">音</span>
+      </button>
+      <button class="pill icon skip" id="mNext" aria-label="Next track" title="Next track" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6.5v11l8-5.5zM17.5 6.5v11"/></svg>
+      </button>
+      <input class="vol" id="mVol" type="range" min="0" max="100" value="60" aria-label="Music volume">
+    </div>
+    <div class="topr">
+      <button class="pill icon" id="lockBtn" aria-label="Trust this device" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>
+      </button>
+      <a class="pill icon" id="navBtn" href="/admin" data-nav aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main id="view">
+    <section class="ritual" id="dash" aria-label="Today's rituals">
+      <div class="brand">
+        <span class="seal" lang="ja" aria-hidden="true"><b>翔</b><b>陽</b></span>
+        <span class="word">SHOYO</span>
+      </div>
+      <div class="when">
+        <span class="wk" lang="ja" id="wkJa"></span>
+        <span class="date" id="dateEn"></span>
+      </div>
+      <div class="tally">
+        <span class="count" id="count">0<small>/0</small></span>
+        <span class="caption" id="caption"></span>
+      </div>
+      <div class="segs" id="segs"></div>
+      <div class="listwrap" id="listwrap">
+        <ul class="list glass" id="list"></ul>
+      </div>
+      <div class="pager" id="pager" hidden></div>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <span class="theme-name" id="themeName"></span>
+    <span class="reset"><span lang="ja">残り</span> <b id="clock">--:--:--</b></span>
+    <button class="pill icon" id="shuffle" aria-label="Next wallpaper">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c2 0 3.2.9 4.3 2.6l2.4 4.8c1.1 1.7 2.3 2.6 4.3 2.6H21M3 17h3.5c1.5 0 2.5-.5 3.4-1.5M14.1 8.5c.9-1 1.9-1.5 3.4-1.5H21M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>
+    </button>
+  </footer>
+</div>
+
+<div class="scrim" id="scrim" hidden><div class="sheet glass" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="cele" id="cele" hidden><canvas id="burst"></canvas><div class="card glass" id="celeCard" role="alertdialog" aria-live="assertive"></div></div>
+<div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>
