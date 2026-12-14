@@ -2,14 +2,28 @@
 
 A personal daily-streak page: one screen, no scrolling, cinematic anime wallpapers, Japanese typography and endless background music.
 
+**Live:** https://shoyo.dhruv2006jain.workers.dev
+
+## Using it
+- **Tick a habit:** press and hold its circle for about half a second until the 済 stamp lands. A quick tap does nothing, so you can't tick one by accident. Today's tick can't be undone.
+- **Details:** tap a habit's name to see its streak, best streak, next reward, the levels and the last six weeks.
+- **Settings** (sliders icon, top right):
+  - 習慣 add habits, with a confirmation step because habits are permanent
+  - 褒美 add reward levels and see unlocked rewards
+  - 主題 wallpapers and themes
+  - 音楽 songs
+- **Music:** the 音 pill at the top left plays and pauses; hover it on a computer for volume. ⏭ appears when you have two or more songs.
+- **⤮** at the bottom right shows another theme. The bottom centre counts down to midnight IST.
+- **Install it like an app:** on iPhone, use Share → Add to Home Screen; on Android, use Chrome's menu → Install app.
+
 ## How it works
 
 | Part | What it does |
 |---|---|
 | **Cloudflare Worker** (`src/worker.js`) | Serves the page with today's state already inside, plus the API. Free plan. |
-| **D1 database** (`migrations/`) | Habits, check-ins, reward levels, unlocks, wallpapers, songs, settings and settings. Triggers in the database itself refuse edits and deletes, back-dated or future check-ins, and check-ins on rest days. |
+| **D1 database** (`migrations/`) | Habits, check-ins, reward levels, unlocks, wallpapers, songs and settings. Triggers in the database itself refuse edits and deletes, back-dated or future check-ins, and check-ins on rest days. |
 | **Static assets** (`public/` → `dist/`) | Page, fonts, wallpapers and music, served from Cloudflare's CDN with long-lived caching. |
-| **GitHub Action** (`.github/workflows/media.yml`) | Turns uploaded wallpapers and songs into small web files, commits them, and tells the Worker they are ready. |
+| **GitHub Action** (`.github/workflows/media.yml`) | Turns uploaded wallpapers and songs into small web files and commits them; the next deploy makes them live. |
 
 ### Streak rules
 - Each habit has its own streak. Streaks are always **calculated from check-ins**, never stored, so they cannot be edited.
@@ -28,7 +42,7 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
 - The Worker puts the file in a temporary GitHub release, then starts the media workflow.
   - The workflow compresses it: a 1080p desktop loop and a 3:4 phone crop around your focal point, with a seamless loop seam.
   - It commits the files to `public/wallpapers/<id>/`, which triggers a redeploy.
-  - The new theme goes live about 2–3 minutes later.
+  - The new theme goes live about 3–5 minutes later.
 - **Random:** a different theme on each visit, with no repeats until every theme has shown.
 - **Fixed:** the same theme on every visit.
 
@@ -39,22 +53,41 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
 - **One song:** the pinned song from a random point, looping.
 - Use **Play now** to switch songs, or **⏭** in the music pill to skip. Volume and mute are remembered, and music keeps playing between the dashboard and Settings.
 
-## Setup (one time)
+## Where everything lives
 
-1. **Cloudflare:** create the database, then put its id in `wrangler.jsonc`:
+| What | Where |
+|---|---|
+| Code and media | GitHub: `shoyokura/streak` (branch `main`) |
+| Site and API | Cloudflare Worker `shoyo` (Compute (Workers) → Workers & Pages → shoyo) |
+| Database | Cloudflare D1 database `shoyo` (Storage & Databases → D1) |
+| Worker secrets | Worker `shoyo` → Settings → Variables and Secrets: `GITHUB_TOKEN`, `MEDIA_HOOK_SECRET` |
+| Deploys | Worker `shoyo` → Deployments. Every push to `main` builds and deploys automatically (Cloudflare's GitHub app is installed on the repo). |
+| Upload processing | GitHub → Actions → **media** |
+
+## If something goes wrong
+- **The site doesn't show a change you pushed:** check Cloudflare → shoyo → Deployments. A failed build shows its log there; the site keeps running the last good version.
+- **An upload stays on "Processing…" for more than 10 minutes, or shows "Failed":**
+  1. Open GitHub → Actions → **media** and look at the newest run.
+  2. Remove the item in Settings and upload it again.
+  3. If every upload fails with an error about GitHub, the token has probably expired. Make a new fine-grained token (repository `streak`, **Contents** and **Actions** read and write), then replace `GITHUB_TOKEN` in the Worker's Variables and Secrets.
+- **Music doesn't start:** browsers block sound until you tap. Tap anywhere once, or tap the 音 pill.
+
+## Setup from scratch (only if rebuilding elsewhere)
+
+1. Create the database, then put its id in `wrangler.jsonc`:
    ```bash
    npx wrangler d1 create shoyo
    ```
-2. **Worker secrets:**
+2. Set the Worker secrets:
    ```bash
    npx wrangler secret put MEDIA_HOOK_SECRET
    ```
    ```bash
    npx wrangler secret put GITHUB_TOKEN
    ```
-   `GITHUB_TOKEN` is a fine-grained token for this repository only, with **Contents** (read and write) and **Actions** (read and write) permissions.
-3. **GitHub (optional):** add the repository secret `MEDIA_HOOK_SECRET` (same value as the Worker's) and the repository variable `SITE_URL`. The workflow then reports back right away. Without them the site still notices new files once they are deployed, and a failed upload shows as failed after an hour.
-4. **Automatic deploys:** in Cloudflare, go to Workers → shoyo → Settings → Builds and connect this repository. Set the deploy command to `npm run deploy`, which builds, applies migrations and deploys. Every push to `main` then deploys, including the workflow's media commits.
+   `GITHUB_TOKEN` is a fine-grained token for this repository only, with **Contents** and **Actions** set to read and write.
+3. **Optional:** add the GitHub repository secret `MEDIA_HOOK_SECRET` (the same value) and the repository variable `SITE_URL`. The workflow then reports back right away; without them the site notices new files once they're deployed.
+4. In Cloudflare, connect the repository under Worker → Settings → Builds, with the deploy command `npm run deploy` (it builds, applies database migrations and deploys). Install the **Cloudflare Workers and Pages** GitHub app on the repository so that pushes trigger builds.
 
 ## Develop
 
