@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "shoyo",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "f800672c-0c34-44c3-86e8-3560ff4083e1",
       "migrations_dir": "migrations"
     }
   ],
