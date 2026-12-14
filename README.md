@@ -58,9 +58,7 @@ Anyone with the link can **see** SHOYO. Only **trusted devices** can complete ri
    npx wrangler secret put GITHUB_TOKEN
    ```
    `GITHUB_TOKEN` is a fine-grained token for this repository only, with **Contents** (read and write) and **Actions** (read and write) permissions.
-3. **GitHub:**
-   - Add the repository secret `MEDIA_HOOK_SECRET`, with the same value as the Worker's.
-   - Add the repository variable `SITE_URL`, for example `https://shoyo.<you>.workers.dev`.
+3. **GitHub (optional):** add the repository secret `MEDIA_HOOK_SECRET` (same value as the Worker's) and the repository variable `SITE_URL`. The workflow then reports back right away. Without them the site still notices new files once they are deployed, and a failed upload shows as failed after an hour.
 4. **Automatic deploys:** in Cloudflare, go to Workers → shoyo → Settings → Builds and connect this repository. Set the deploy command to `npm run deploy`, which builds, applies migrations and deploys. Every push to `main` then deploys, including the workflow's media commits.
 
 ## Develop

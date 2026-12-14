@@ -9,6 +9,7 @@ import { b64u, randomB64u, sha256, verifyRegistration, verifyAssertion } from '.
 const COOKIE = '__Host-shoyo';
 const SESSION_DAYS = 365;
 const MAX_UPLOAD = 80 * 1024 * 1024;
+const STALE_MS = 60 * 60 * 1000; // the media workflow times out after 40 minutes
 
 // ─── helpers ───────────────────────────────────────────────────────────────
 const json = (data, status = 200, headers = {}) =>
@@ -82,15 +83,21 @@ function palette(meta) {
 }
 
 async function promoteBuilt(env, rows, table) {
-  // Uploads become "built" when the GitHub Action commits them; they are
-  // served once the following deploy finishes. Promote when the files exist.
+  // An upload is live as soon as the deploy that follows the media workflow's
+  // commit serves its files: the Worker sees meta.json and takes its details from
+  // it (the workflow's signed hook, when configured, only marks it earlier).
   const dir = table === 'tracks' ? 'music' : 'wallpapers';
   for (const m of rows) {
-    if (m.status !== 'built') continue;
+    if (m.status !== 'built' && m.status !== 'processing') continue;
     const r = await env.ASSETS.fetch(new Request(`https://assets.local/${dir}/${m.id}/meta.json`));
     if (r.ok) {
-      await env.DB.prepare(`UPDATE ${table} SET status = 'live' WHERE id = ? AND status = 'built'`).bind(m.id).run();
-      m.status = 'live';
+      const meta = await r.text();
+      await env.DB.prepare(`UPDATE ${table} SET status = 'live', meta = ?, error = NULL WHERE id = ? AND status IN ('processing', 'built')`).bind(meta, m.id).run();
+      Object.assign(m, { status: 'live', meta, error: null });
+    } else if (m.status === 'processing' && Date.now() - Date.parse(m.created_at) > STALE_MS) {
+      const error = 'Processing did not finish. Check the media workflow on GitHub, then remove and upload again.';
+      await env.DB.prepare(`UPDATE ${table} SET status = 'failed', error = ? WHERE id = ? AND status = 'processing'`).bind(error, m.id).run();
+      Object.assign(m, { status: 'failed', error });
     }
   }
 }
