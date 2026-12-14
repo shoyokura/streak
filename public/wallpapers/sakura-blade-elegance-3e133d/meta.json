@@ -1,0 +1,29 @@
+{
+ "id": "sakura-blade-elegance-3e133d",
+ "kind": "video",
+ "title": "sakura blade elegance",
+ "fx": 0.5,
+ "fy": 0.5,
+ "w": 3840,
+ "h": 2160,
+ "dur": 15.03,
+ "lqip": "data:image/webp;base64,UklGRuwAAABXRUJQVlA4IOAAAABwBQCdASogABIAPu1sq1EppaOiqAqpMB2JQBjmMZyqCieW2BTIwCxr9PMPmwLPL3jk4PzgAP76ZXfrUW+Oo7VU+whCM0wpVXfDEZp2wzlnedh0Dd4t/6jqhJE31SjlyIPQXegKy2CEz6JdpSwiA0UdGlEft8J/zAMeXH4/zYdptLznYIygJ/fdW7/kUiZgH1M9IQ5Izllo6QzID8bpKLXehwb54YU9SRPq+AhPT7M+sF6glyUXsCL+d1a7BoqZv/qTRiXKmoBcd9xlYAf9f4IybVy/EAh4FRpxDiQR9Z+wAA==",
+ "palette": {
+  "accent": "#e6899c",
+  "ink": "#020102",
+  "mode": "dark",
+  "lum": 0.312
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 4373990,
+  "d.webp": 104552,
+  "m.mp4": 2133072,
+  "m.webp": 51866
+ }
+}
