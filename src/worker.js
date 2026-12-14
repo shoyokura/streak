@@ -1,13 +1,10 @@
-// SHOYO — Cloudflare Worker: pages (with server state inlined), API, passkeys,
+// SHOYO — Cloudflare Worker: pages (with server state inlined), API and the
 // media pipeline. Static files (JS/CSS/fonts/wallpapers/music) are served by
 // Workers Static Assets before this code ever runs.
 import {
   dayNum, dayStr, parseDay, nextResetMs, isRequired, computeStreak, history, newlyReached,
 } from './streak.js';
-import { b64u, randomB64u, sha256, verifyRegistration, verifyAssertion } from './webauthn.js';
 
-const COOKIE = '__Host-shoyo';
-const SESSION_DAYS = 365;
 const MAX_UPLOAD = 80 * 1024 * 1024;
 const STALE_MS = 60 * 60 * 1000; // the media workflow times out after 40 minutes
 
@@ -27,50 +24,13 @@ async function body(req) {
   try { return await req.json(); } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
-// ─── auth (passkey sessions) ───────────────────────────────────────────────
-function cookieToken(req) {
-  const m = (req.headers.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`));
-  return m ? m[1] : null;
-}
-async function sessionOf(req, env) {
-  const t = cookieToken(req);
-  if (!t) return null;
-  const hash = b64u.encode(await sha256(t));
-  return env.DB.prepare('SELECT passkey_id FROM sessions WHERE hash = ? AND expires_at > ?')
-    .bind(hash, Date.now()).first();
-}
-async function newSession(env, passkeyId) {
-  const token = randomB64u(32);
-  const hash = b64u.encode(await sha256(token));
-  await env.DB.prepare('INSERT INTO sessions (hash, passkey_id, expires_at) VALUES (?, ?, ?)')
-    .bind(hash, passkeyId, Date.now() + SESSION_DAYS * 86400000).run();
-  return `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}`;
-}
-async function requireAuth(req, env) {
-  const s = await sessionOf(req, env);
-  if (!s) throw new HttpError(401, 'This device is not trusted yet. Unlock it with your passkey.');
-  return s;
-}
+// ─── helpers: signatures ─────────────────────────────────────────────────
 function safeEqual(a, b) {
   const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b));
   if (x.length !== y.length) return false;
   let d = 0; for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
-async function newChallenge(env, kind) {
-  await env.DB.prepare('DELETE FROM challenges WHERE expires_at < ?').bind(Date.now()).run();
-  const id = randomB64u(16), challenge = randomB64u(32);
-  await env.DB.prepare('INSERT INTO challenges (id, challenge, kind, expires_at) VALUES (?, ?, ?, ?)')
-    .bind(id, challenge, kind, Date.now() + 5 * 60000).run();
-  return { id, challenge };
-}
-async function takeChallenge(env, id, kind) {
-  const row = await env.DB.prepare('DELETE FROM challenges WHERE id = ? AND kind = ? AND expires_at > ? RETURNING challenge')
-    .bind(String(id || ''), kind, Date.now()).first();
-  if (!row) throw new HttpError(400, 'Challenge expired. Try again.');
-  return row.challenge;
-}
-
 // ─── state ─────────────────────────────────────────────────────────────────
 function palette(meta) {
   const p = meta.palette || {};
@@ -105,7 +65,7 @@ async function promoteBuilt(env, rows, table) {
 async function loadState(env, req) {
   const now = Date.now();
   const today = dayNum(now);
-  const [habits, checkins, milestones, unlocks, media, tracks, settings, session, keys] = await env.DB.batch([
+  const [habits, checkins, milestones, unlocks, media, tracks, settings] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM habits ORDER BY id'),
     env.DB.prepare('SELECT habit_id, day FROM checkins'),
     env.DB.prepare('SELECT id, habit_id, days, reward FROM milestones ORDER BY habit_id, days'),
@@ -113,9 +73,6 @@ async function loadState(env, req) {
     env.DB.prepare("SELECT id, kind, title, status, meta, fx, fy, error, created_at FROM media WHERE status <> 'removed' ORDER BY created_at, id"),
     env.DB.prepare("SELECT id, title, status, meta, error, created_at FROM tracks WHERE status <> 'removed' ORDER BY created_at, id"),
     env.DB.prepare('SELECT key, value FROM settings'),
-    env.DB.prepare('SELECT passkey_id FROM sessions WHERE hash = ? AND expires_at > ?')
-      .bind(cookieToken(req) ? b64u.encode(await sha256(cookieToken(req))) : '-', now),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys'),
   ]);
   const byHabit = new Map();
   for (const c of checkins.results) {
@@ -129,7 +86,6 @@ async function loadState(env, req) {
 
   return {
     now, today: dayStr(today), nextReset: nextResetMs(now),
-    authed: !!session.results[0], hasPasskeys: keys.results[0].n > 0,
     habits: habits.results.map((h) => {
       const input = { startDay: parseDay(h.start_day), mask: h.weekdays, days: byHabit.get(h.id) || new Set(), today };
       const st = computeStreak(input);
@@ -163,7 +119,6 @@ async function loadState(env, req) {
 
 // ─── habits / check-ins / milestones ───────────────────────────────────────
 async function checkin(req, env) {
-  await requireAuth(req, env);
   const { habitId } = await body(req);
   const now = Date.now(), today = dayNum(now), todayStr = dayStr(today);
   const h = await env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(habitId)).first();
@@ -220,7 +175,6 @@ function parseMilestones(list, floor = 0) {
 }
 
 async function createHabit(req, env) {
-  await requireAuth(req, env);
   const b = await body(req);
   if (b.confirm !== 'PERMANENT') throw new HttpError(400, 'Habit creation must be confirmed.');
   const name = clean(b.name, 40), icon = clean(b.icon, 16), target = clean(b.target, 80);
@@ -249,7 +203,6 @@ async function createHabit(req, env) {
 }
 
 async function addMilestone(req, env) {
-  await requireAuth(req, env);
   const b = await body(req);
   const h = await env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(b.habitId)).first();
   if (!h) throw new HttpError(404, 'No such habit');
@@ -265,78 +218,6 @@ async function addMilestone(req, env) {
     throw new HttpError(409, `This habit already has a ${m.days}-day milestone.`);
   }
   return json({ ok: true }, 201);
-}
-
-// ─── passkeys ──────────────────────────────────────────────────────────────
-async function registerBegin(req, env, url) {
-  const b = await body(req);
-  const s = await sessionOf(req, env);
-  if (!s) {
-    if (!env.SETUP_CODE) throw new HttpError(503, 'SETUP_CODE secret is not configured.');
-    if (!safeEqual(String(b.setupCode || '').trim(), env.SETUP_CODE)) throw new HttpError(403, 'That setup code is not right.');
-  }
-  const { id, challenge } = await newChallenge(env, 'reg');
-  const existing = await env.DB.prepare('SELECT id FROM passkeys').all();
-  return json({
-    challengeId: id,
-    publicKey: {
-      challenge, rp: { id: url.hostname, name: 'SHOYO' },
-      user: { id: b64u.encode(new TextEncoder().encode('shoyo-owner')), name: 'SHOYO', displayName: 'SHOYO' },
-      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-      authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
-      excludeCredentials: existing.results.map((k) => ({ type: 'public-key', id: k.id })),
-      attestation: 'none', timeout: 120000,
-    },
-  });
-}
-async function registerFinish(req, env, url) {
-  const b = await body(req);
-  const s = await sessionOf(req, env);
-  const challenge = await takeChallenge(env, b.challengeId, 'reg');
-  let key;
-  try { key = await verifyRegistration({ credential: b.credential, challenge, origin: url.origin, rpId: url.hostname }); }
-  catch (e) { throw new HttpError(400, 'Passkey could not be verified: ' + e.message); }
-  const name = clean(b.name, 40) || 'Device';
-  await env.DB.prepare('INSERT INTO passkeys (id, jwk, alg, counter, name, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(key.id, JSON.stringify(key.jwk), key.alg, key.counter, name, nowIso()).run();
-  const headers = s ? {} : { 'set-cookie': await newSession(env, key.id) };
-  return json({ ok: true }, 201, headers);
-}
-async function loginBegin(req, env, url) {
-  const { id, challenge } = await newChallenge(env, 'auth');
-  return json({ challengeId: id, publicKey: { challenge, rpId: url.hostname, userVerification: 'preferred', timeout: 120000, allowCredentials: [] } });
-}
-async function loginFinish(req, env, url) {
-  const b = await body(req);
-  const challenge = await takeChallenge(env, b.challengeId, 'auth');
-  const pk = await env.DB.prepare('SELECT * FROM passkeys WHERE id = ?').bind(String(b.credential?.id || '')).first();
-  if (!pk) throw new HttpError(403, 'This passkey is not registered for SHOYO.');
-  let r;
-  try { r = await verifyAssertion({ credential: b.credential, challenge, origin: url.origin, rpId: url.hostname, passkey: pk }); }
-  catch (e) { throw new HttpError(403, 'Passkey check failed: ' + e.message); }
-  await env.DB.prepare('UPDATE passkeys SET counter = ?, last_used = ? WHERE id = ?').bind(r.counter, nowIso(), pk.id).run();
-  return json({ ok: true }, 200, { 'set-cookie': await newSession(env, pk.id) });
-}
-async function logout(req, env) {
-  const t = cookieToken(req);
-  if (t) await env.DB.prepare('DELETE FROM sessions WHERE hash = ?').bind(b64u.encode(await sha256(t))).run();
-  return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` });
-}
-async function devices(req, env) {
-  const s = await requireAuth(req, env);
-  const r = await env.DB.prepare('SELECT id, name, created_at, last_used FROM passkeys ORDER BY created_at').all();
-  return json({ current: s.passkey_id, devices: r.results });
-}
-async function removeDevice(req, env, id) {
-  const s = await requireAuth(req, env);
-  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM passkeys').first('n');
-  if (n <= 1) throw new HttpError(400, 'Keep at least one passkey.');
-  if (id === s.passkey_id) throw new HttpError(400, 'You cannot remove the device you are using.');
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM sessions WHERE passkey_id = ?').bind(id),
-    env.DB.prepare('DELETE FROM passkeys WHERE id = ?').bind(id),
-  ]);
-  return json({ ok: true });
 }
 
 // ─── wallpapers / themes ───────────────────────────────────────────────────
@@ -383,7 +264,6 @@ async function dispatch(env, inputs) {
 }
 
 async function uploadMedia(req, env) {
-  await requireAuth(req, env);
   const len = Number(req.headers.get('content-length') || 0);
   if (len > MAX_UPLOAD) throw new HttpError(413, 'Files up to 80 MB, please.');
   const buf = new Uint8Array(await req.arrayBuffer());
@@ -397,7 +277,7 @@ async function uploadMedia(req, env) {
   const title = clean(decodeURIComponent(req.headers.get('x-title') || ''), 40) || 'Untitled';
   const fx = Math.min(1, Math.max(0, Number(req.headers.get('x-fx') ?? 0.5) || 0.5));
   const fy = Math.min(1, Math.max(0, Number(req.headers.get('x-fy') ?? 0.5) || 0.5));
-  const id = (title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || (forMusic ? 'track' : 'wall')) + '-' + randomB64u(4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
+  const id = (title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || (forMusic ? 'track' : 'wall')) + '-' + [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
   const { api, headers, call } = gh(env);
   const repo = env.GITHUB_REPO;
@@ -432,7 +312,6 @@ async function uploadMedia(req, env) {
 }
 
 async function updateMedia(req, env, id) {
-  await requireAuth(req, env);
   const b = await body(req);
   const fx = Math.min(1, Math.max(0, Number(b.fx))), fy = Math.min(1, Math.max(0, Number(b.fy)));
   if (Number.isNaN(fx) || Number.isNaN(fy)) throw new HttpError(400, 'Bad focal point.');
@@ -442,7 +321,6 @@ async function updateMedia(req, env, id) {
 }
 
 async function removeMedia(req, env, id) {
-  await requireAuth(req, env);
   const live = await env.DB.prepare("SELECT COUNT(*) AS n FROM media WHERE status = 'live' AND id <> ?").bind(id).first('n');
   const m = await env.DB.prepare("SELECT status FROM media WHERE id = ? AND status <> 'removed'").bind(id).first();
   if (!m) throw new HttpError(404, 'No such wallpaper');
@@ -458,7 +336,6 @@ async function removeMedia(req, env, id) {
 }
 
 async function removeTrack(req, env, id) {
-  await requireAuth(req, env);
   const t = await env.DB.prepare("SELECT status FROM tracks WHERE id = ? AND status <> 'removed'").bind(id).first();
   if (!t) throw new HttpError(404, 'No such track');
   await env.DB.batch([
@@ -472,7 +349,6 @@ async function removeTrack(req, env, id) {
 }
 
 async function saveSettings(req, env) {
-  await requireAuth(req, env);
   const b = await body(req);
   const writes = [];
   const pick = async (modeKey, idKey, table, what, modeIn, idIn) => {
@@ -542,7 +418,7 @@ export default {
       if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
 
       if (req.method === 'GET' && p === '/api/state') return json(await loadState(env, req));
-      if (req.method !== 'POST' && !(req.method === 'GET' && p === '/api/admin/devices')) return fail(405, 'Method not allowed');
+      if (req.method !== 'POST') return fail(405, 'Method not allowed');
       // CSRF: state-changing calls must come from this site (the hook is signed instead).
       if (req.method === 'POST' && p !== '/api/hooks/media' && req.headers.get('origin') !== url.origin) return fail(403, 'Cross-site request refused');
 
@@ -556,13 +432,6 @@ export default {
         case !!(m = p.match(/^\/api\/admin\/media\/([a-z0-9-]{1,48})$/)): return await updateMedia(req, env, m[1]);
         case !!(m = p.match(/^\/api\/admin\/media\/([a-z0-9-]{1,48})\/remove$/)): return await removeMedia(req, env, m[1]);
         case !!(m = p.match(/^\/api\/admin\/tracks\/([a-z0-9-]{1,48})\/remove$/)): return await removeTrack(req, env, m[1]);
-        case p === '/api/admin/devices': return await devices(req, env);
-        case !!(m = p.match(/^\/api\/admin\/devices\/([A-Za-z0-9_-]{1,400})\/remove$/)): return await removeDevice(req, env, m[1]);
-        case p === '/api/auth/register/begin': return await registerBegin(req, env, url);
-        case p === '/api/auth/register/finish': return await registerFinish(req, env, url);
-        case p === '/api/auth/login/begin': return await loginBegin(req, env, url);
-        case p === '/api/auth/login/finish': return await loginFinish(req, env, url);
-        case p === '/api/auth/logout': return await logout(req, env);
         case p === '/api/hooks/media': return await mediaHook(req, env);
         default: return fail(404, 'Not found');
       }

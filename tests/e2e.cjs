@@ -1,6 +1,5 @@
 // End-to-end test against a running local server (`npm run dev`) plus
-// tests/mock-github.cjs. Uses Playwright with Chrome's virtual authenticator,
-// so passkey registration/sign-in are real WebAuthn ceremonies.
+// tests/mock-github.cjs, using Playwright.
 //   node tests/mock-github.cjs &  npm run dev &  node tests/e2e.cjs [screenshotDir]
 const { chromium, devices } = require('playwright');
 const assert = require('assert/strict');
@@ -9,7 +8,6 @@ const fs = require('fs');
 
 const BASE = process.env.BASE || 'http://127.0.0.1:8787';
 const SHOTS = process.argv[2] || null;
-const CODE = process.env.SETUP_CODE || 'local-test-code';
 const HOOK = process.env.MEDIA_HOOK_SECRET || 'local-hook-secret';
 const TONE = process.env.TONE || '/tmp/tone.mp3';   // any 30–60 s MP3
 const results = [];
@@ -19,14 +17,11 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const errors = [];
-  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/40[13]|409|400|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
+  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/403|409|400|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   watch(page, 'desktop');
-  const cdp = await ctx.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
 
   const post = (path, body) => page.evaluate(async ([path, body]) => {
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -38,13 +33,19 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await page.waitForTimeout(2500);
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
   ok('dashboard fits one screen (no scroll)');
+  await page.waitForTimeout(2500);
+  const fps = await page.evaluate(() => new Promise((res) => {
+    const ts = [], t0 = performance.now();
+    const f = (t) => { ts.push(t); if (t - t0 < 4000) requestAnimationFrame(f); else res(ts.length / 4); };
+    requestAnimationFrame(f);
+  }));
+  assert.ok(fps >= 50, 'smooth: ' + fps + ' fps');
+  ok(`smooth with video, particles and glass on (${fps.toFixed(0)} fps)`);
 
   // ── security ─────────────────────────────────────────────────────────
-  assert.equal((await post('/api/checkin', { habitId: 1 })).status, 401);
-  assert.equal((await post('/api/admin/habits', { name: 'x', confirm: 'PERMANENT' })).status, 401);
   const xs = await fetch(BASE + '/api/checkin', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' });
   assert.equal(xs.status, 403);
-  ok('writes refused without a trusted device; cross-site POST refused');
+  ok('open access, but a POST from another website is refused');
 
   // ── music ────────────────────────────────────────────────────────────
   await page.waitForFunction(() => window.SHOYO_MUSIC && !window.SHOYO_MUSIC.audio.paused && window.SHOYO_MUSIC.audio.currentTime > 0.5, null, { timeout: 15000 });
@@ -52,17 +53,6 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   assert.equal(m1.ranges, 1, 'one contiguous buffer (no gaps between segments)');
   assert.ok(m1.ahead > 15 && m1.ahead < 45, 'buffers ~30 s ahead, not the whole file: ' + m1.ahead);
   ok(`music streams gaplessly (1 contiguous range, ${m1.ahead.toFixed(0)} s ahead)`);
-
-  // ── passkey: setup code + registration ───────────────────────────────
-  await page.click('#lockBtn');
-  await page.fill('#aReg input[name=code]', 'wrong-code');
-  await page.click('#aReg button[type=submit]');
-  await page.waitForFunction(() => /not right/.test(document.getElementById('toast').textContent));
-  ok('wrong setup code rejected');
-  await page.fill('#aReg input[name=code]', CODE);
-  await page.click('#aReg button[type=submit]');
-  await page.waitForFunction(() => window.SHOYO.state.authed === true, null, { timeout: 10000 });
-  ok('passkey created with setup code; device trusted');
 
   // ── admin (SPA: music must keep playing) ─────────────────────────────
   const tBefore = await page.evaluate(() => window.SHOYO_MUSIC.audio.currentTime);
@@ -316,7 +306,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
         .filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > pr.bottom + 1 || r.top < pr.top - 1; })
         .map((e) => e.id || e.textContent.trim().slice(0, 20) || e.name);
     });
-    for (const t of ['habits', 'rewards', 'themes', 'music', 'devices']) {
+    for (const t of ['habits', 'rewards', 'themes', 'music']) {
       await mp.tap(`[data-tab=${t}]`); await mp.waitForTimeout(700);
       for (const sideIdx of [0, 1]) {
         if (await mp.$(`[data-side="${sideIdx}"]`)) { await mp.tap(`[data-side="${sideIdx}"]`); await mp.waitForTimeout(400); }
@@ -334,16 +324,6 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
     await mctx.close();
   }
   ok('mobile (390×844 and 360×640): dashboard, modal and every admin tab fit, nothing cut off');
-
-  // ── sign out, then sign back in with the passkey ─────────────────────
-  await page.goto(BASE); await page.waitForTimeout(1200);
-  assert.equal((await post('/api/auth/logout', {})).status, 200);
-  assert.equal((await post('/api/checkin', { habitId: dsaId })).status, 401);
-  await page.reload(); await page.waitForTimeout(1200);
-  await page.click('#lockBtn');
-  await page.click('#aLogin');
-  await page.waitForFunction(() => window.SHOYO.state.authed === true, null, { timeout: 10000 });
-  ok('signed out → refused; signed back in with the passkey (no code needed)');
 
   assert.deepEqual(errors, []);
   ok('no JavaScript errors');

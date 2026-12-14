@@ -46,7 +46,6 @@ svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-l
   radial-gradient(ellipse 46% 62% at 50% 52%,rgb(255 255 255 / .74),rgb(255 255 255 / .36) 62%,rgb(255 255 255 / .05) 100%),
   linear-gradient(180deg,rgb(255 255 255 / .5) 0,transparent 18%,transparent 80%,rgb(255 255 255 / .55) 100%)}
 #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.grain{position:absolute;inset:0;pointer-events:none;opacity:.06;mix-blend-mode:overlay;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 .side{text-shadow:0 1px 16px rgb(var(--tint) / .9);position:fixed;top:50%;z-index:1;writing-mode:vertical-rl;font-family:var(--brush);font-size:clamp(20px,2.4vw,30px);letter-spacing:.5em;color:rgb(var(--text) / .3);transform:translateY(-50%);pointer-events:none;user-select:none;transition:color .8s}
 .side-l{left:calc(var(--pad) + 1vw)}
@@ -59,13 +58,12 @@ svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-l
 .top,.bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .topr{display:flex;gap:8px}
 .pill{height:40px;min-width:40px;padding:0 13px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:10px;
-  background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+  background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(12px) saturate(140%);-webkit-backdrop-filter:blur(12px) saturate(140%);
   color:var(--mute);transition:color .3s,border-color .3s,background .3s,transform .4s var(--spring)}
 .pill:hover{color:rgb(var(--text));border-color:var(--line2)}
 .pill:active{transform:scale(.94)}
 .pill.icon{padding:0;width:40px}
 .pill svg{width:17px;height:17px}
-#lockBtn{color:rgb(var(--accent))}
 .music{display:flex;align-items:center;gap:10px}
 .mlabel{font-family:var(--brush);font-size:15px;line-height:1}
 .eq{display:flex;gap:2.5px;align-items:flex-end;height:13px}
@@ -105,7 +103,7 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .segs i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgb(var(--accent)),rgb(var(--accent2)));transform:scaleX(0);transform-origin:left;transition:transform 1s var(--ease) .1s;box-shadow:0 0 10px rgb(var(--accent) / .5)}
 .segs i.on::after{transform:scaleX(1)}
 
-.glass{text-shadow:none;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(22px) saturate(150%);-webkit-backdrop-filter:blur(22px) saturate(150%);
+.glass{text-shadow:none;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);
   box-shadow:0 30px 80px -30px rgb(0 0 0 / .55),inset 0 1px 0 rgb(255 255 255 / .05);transition:background .8s,border-color .8s}
 .listwrap{width:100%;flex:1 1 auto;min-height:64px;max-height:max-content;display:flex;align-items:flex-start;justify-content:center;touch-action:pan-y}
 .list{width:100%;list-style:none;border-radius:22px;padding:5px;text-align:left}
@@ -218,13 +216,6 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .empty-ms{font-size:13px;color:var(--faint);text-align:center;padding:6px}
 
 /* ── Auth sheet ────────────────────────────────────────────────────────── */
-.auth{text-align:center;align-items:center}
-.auth .seal{width:46px;height:56px;font-size:19px;margin-bottom:4px}
-.auth h2{font-family:var(--serif);font-weight:500;font-size:22px}
-.auth p{color:var(--mute);font-size:13.5px;max-width:34ch}
-.auth form{display:flex;flex-direction:column;gap:10px;width:100%}
-.or{font-size:11px;letter-spacing:.2em;color:var(--faint);display:flex;gap:10px;align-items:center;width:100%}
-.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
 
 /* ── Controls ──────────────────────────────────────────────────────────── */
 .btn{height:44px;padding:0 20px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:500;font-size:14px;letter-spacing:.04em;

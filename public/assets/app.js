@@ -1,4 +1,4 @@
-/* SHOYO 翔陽 — dashboard, themes, passkeys, routing. No dependencies. */
+/* SHOYO 翔陽 — dashboard, themes, routing. No dependencies. */
 (() => {
   'use strict';
   const root = document.documentElement;
@@ -145,7 +145,6 @@
 
   function render() {
     renderDate(); renderTally(); tick();
-    $('#lockBtn').hidden = !!S.authed;
     if ($('#dash').hidden) return;
     renderList(); measure(); renderList();
   }
@@ -177,7 +176,6 @@
     if (!h) return;
     if (h.doneToday) { li.classList.remove('nudge'); void li.offsetWidth; li.classList.add('nudge'); toast('Kept for today · sealed until midnight'); return; }
     if (!h.requiredToday) { toast(h.started ? 'Rest day — nothing to do today.' : `Begins on ${shortDate(h.startDay)}.`); return; }
-    if (!S.authed) { ensureAuth().then((ok) => ok && toast('Device trusted. Hold to complete.')); return; }
     e.preventDefault();
     b.setPointerCapture?.(e.pointerId);
     b.classList.add('holding');
@@ -193,7 +191,6 @@
     e.preventDefault();
     const li = b.closest('.habit'), h = habitOf(li);
     if (!h || h.doneToday || !h.requiredToday) return;
-    if (!S.authed) { ensureAuth(); return; }
     complete(h, li);
   });
 
@@ -215,7 +212,7 @@
       h.doneToday = false; renderTally();
       li.classList.remove('done', 'burst'); num.classList.remove('roll');
       li.querySelector('.chk').setAttribute('aria-checked', 'false');
-      if (e.status === 401) { S.authed = false; render(); ensureAuth(); } else { toast(e.message); refresh(); }
+      toast(e.message); refresh();
     } finally { h._busy = false; }
   }
 
@@ -315,65 +312,6 @@
     })();
   }
 
-  // ── Passkeys: trust this device ───────────────────────────────────────
-  const b2u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const u2b = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); const bin = atob(s + '==='.slice((s.length + 3) % 4)); return Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer; };
-  function deviceName() {
-    const ua = navigator.userAgent;
-    return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : 'This device';
-  }
-  async function registerPasskey(setupCode, name) {
-    const o = await api('/api/auth/register/begin', { body: { setupCode } });
-    const pk = o.publicKey;
-    pk.challenge = u2b(pk.challenge); pk.user.id = u2b(pk.user.id);
-    pk.excludeCredentials = pk.excludeCredentials.map((c) => ({ ...c, id: u2b(c.id) }));
-    const c = await navigator.credentials.create({ publicKey: pk });
-    await api('/api/auth/register/finish', { body: { challengeId: o.challengeId, name, credential: {
-      id: c.id, type: c.type, response: { clientDataJSON: b2u(c.response.clientDataJSON), attestationObject: b2u(c.response.attestationObject) },
-    } } });
-  }
-  async function loginPasskey() {
-    const o = await api('/api/auth/login/begin', { body: {} });
-    const pk = o.publicKey; pk.challenge = u2b(pk.challenge);
-    const c = await navigator.credentials.get({ publicKey: pk });
-    await api('/api/auth/login/finish', { body: { challengeId: o.challengeId, credential: {
-      id: c.id, type: c.type, response: {
-        clientDataJSON: b2u(c.response.clientDataJSON), authenticatorData: b2u(c.response.authenticatorData),
-        signature: b2u(c.response.signature), userHandle: c.response.userHandle ? b2u(c.response.userHandle) : null,
-      },
-    } } });
-  }
-  function ensureAuth() {
-    if (S.authed) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (ok) => { if (done) return; done = true; resolve(ok); };
-      const supported = !!window.PublicKeyCredential;
-      const el = openSheet(`<div class="auth" style="display:flex;flex-direction:column;gap:14px">
-        <span class="seal" lang="ja" aria-hidden="true"><b>翔</b><b>陽</b></span>
-        <h2>Trust this device</h2>
-        <p>Completing rituals and changing settings needs a passkey — Face ID, fingerprint or your device PIN. No passwords, ever.</p>
-        ${!supported ? '<p><b>This browser does not support passkeys.</b></p>' : `
-        ${S.hasPasskeys ? '<button class="btn" id="aLogin" autofocus>Unlock with passkey</button><div class="or">FIRST TIME ON THIS DEVICE?</div>' : ''}
-        <form id="aReg"><label class="field"><span>Setup code</span><input class="in" name="code" autocomplete="one-time-code" placeholder="From your SHOYO setup" required></label>
-        <label class="field"><span>Name this device</span><input class="in" name="name" value="${esc(deviceName())}" maxlength="40"></label>
-        <button class="btn ${S.hasPasskeys ? 'ghost' : ''}" type="submit">Create passkey</button></form>`}
-        <button class="btn ghost sm" data-close>Not now</button></div>`, { close: () => finish(false) });
-      const ok = async () => { S.authed = true; finish(true); closeSheet(); await refresh(); toast('This device is trusted.'); };
-      el.querySelector('#aLogin')?.addEventListener('click', async (e) => {
-        e.target.disabled = true;
-        try { await loginPasskey(); await ok(); } catch (err) { toast(err.name === 'NotAllowedError' ? 'Passkey cancelled.' : err.message); e.target.disabled = false; }
-      });
-      el.querySelector('#aReg')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const f = e.target, btn = f.querySelector('button');
-        btn.disabled = true;
-        try { await registerPasskey(f.code.value.trim(), f.name.value.trim()); await ok(); } catch (err) { toast(err.name === 'NotAllowedError' ? 'Passkey cancelled.' : err.message); btn.disabled = false; }
-      });
-    });
-  }
-  $('#lockBtn').addEventListener('click', () => ensureAuth());
-
   // ── Wallpapers & themes ───────────────────────────────────────────────
   const layers = [$('#L0'), $('#L1')];
   let cur = 0, curMedia = null, videoAllowed = false;
@@ -437,16 +375,32 @@
   });
 
   // ── Ambient particles, per theme ──────────────────────────────────────
+  // Smooth 60 fps: glows are pre-rendered sprites (no per-frame gradients),
+  // colours are read once per theme, and nothing is drawn while hidden.
   const FX = (() => {
-    const cv = $('#fx'), x = cv.getContext('2d');
-    let W = 0, H = 0, P = [], kind = 'motes', last = 0, run = false;
-    const dpr = Math.min(devicePixelRatio || 1, 1.5);
-    const size = () => { W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); };
-    const N = () => Math.round(Math.min(46, (W * H) / 34000) * (kind === 'petals' ? .5 : kind === 'rain' ? 1.3 : 1));
+    const cv = $('#fx'), x = cv.getContext('2d', { alpha: true });
+    let W = 0, H = 0, P = [], kind = 'motes', run = false, prev = 0, sprite = null, ink = '';
+    const dpr = Math.min(devicePixelRatio || 1, 1.25);
+    const size = () => { W = innerWidth; H = innerHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); x.setTransform(dpr, 0, 0, dpr, 0, 0); };
+    const N = () => Math.round(Math.min(40, (W * H) / 38000) * (kind === 'petals' ? .5 : kind === 'rain' ? 1.3 : 1));
     const R = Math.random;
+    function makeSprite(rgb) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, `rgb(${rgb} / 1)`); gr.addColorStop(.35, `rgb(${rgb} / .45)`); gr.addColorStop(1, `rgb(${rgb} / 0)`);
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      return c;
+    }
+    function colours() {
+      const cs = getComputedStyle(root);
+      const a1 = cs.getPropertyValue('--accent').trim(), a2 = cs.getPropertyValue('--accent2').trim();
+      const rgb = kind === 'embers' ? a1 : kind === 'dust' ? '255 255 255' : a2;
+      sprite = makeSprite(rgb);
+      ink = kind === 'rain' ? `rgb(${a2})` : `rgb(${a1})`;
+    }
     function spawn(init) {
       const p = { x: R() * W, y: init ? R() * H : 0, r: .6 + R() * 1.6, a: .15 + R() * .5, s: R() * 6.28, rot: R() * 6.28, vr: (R() - .5) * .04 };
-      if (kind === 'rain') { p.vy = 4 + R() * 3; p.vx = -.8; p.len = 10 + R() * 14; p.y = init ? p.y : -20; }
+      if (kind === 'rain') { p.vy = 4 + R() * 3; p.vx = -.8; p.len = 10 + R() * 14; p.y = init ? p.y : -20; p.a *= .45; }
       else if (kind === 'petals') { p.vy = .35 + R() * .45; p.vx = .2 + R() * .3; p.r = 3 + R() * 3; p.y = init ? p.y : -10; p.a = .55 + R() * .4; }
       else if (kind === 'dust') { p.vy = (R() - .5) * .15; p.vx = (R() - .5) * .15; p.a = .1 + R() * .3; }
       else { p.vy = -(.15 + R() * .35); p.vx = 0; p.y = init ? p.y : H + 10; }
@@ -455,30 +409,33 @@
     function frame(t) {
       if (!run) return;
       requestAnimationFrame(frame);
-      if (document.hidden || t - last < 33) return;
-      last = t; x.clearRect(0, 0, W, H);
-      const cs = getComputedStyle(root);
-      const a1 = cs.getPropertyValue('--accent').trim(), a2 = cs.getPropertyValue('--accent2').trim();
+      if (document.hidden) { prev = t; return; }
+      const k = Math.min(3, prev ? (t - prev) / 16.667 : 1); // same speed at any refresh rate
+      prev = t;
+      x.clearRect(0, 0, W, H);
+      if (kind === 'rain') { x.strokeStyle = ink; x.lineWidth = 1; }
+      else if (kind === 'petals') x.fillStyle = ink;
       for (const p of P) {
-        p.s += .012; p.x += p.vx + (kind === 'rain' ? 0 : Math.sin(p.s) * .25); p.y += p.vy; p.rot += p.vr;
+        p.s += .012 * k; p.x += (p.vx + (kind === 'rain' ? 0 : Math.sin(p.s) * .25)) * k; p.y += p.vy * k; p.rot += p.vr * k;
         if (p.y > H + 30 || p.y < -30 || p.x < -30 || p.x > W + 30) Object.assign(p, spawn(false), kind === 'dust' ? { y: R() * H } : {});
+        x.globalAlpha = p.a;
         if (kind === 'rain') {
-          x.strokeStyle = `rgb(${a2} / ${p.a * .45})`; x.lineWidth = 1; x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(p.x + p.vx * 3, p.y + p.len); x.stroke();
+          x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(p.x + p.vx * 3, p.y + p.len); x.stroke();
         } else if (kind === 'petals') {
-          x.save(); x.translate(p.x, p.y); x.rotate(p.rot); x.fillStyle = `rgb(${a1} / ${p.a})`;
-          x.beginPath(); x.ellipse(0, 0, p.r, p.r * .55, 0, 0, 6.283); x.fill(); x.restore();
+          x.setTransform(dpr * Math.cos(p.rot), dpr * Math.sin(p.rot), -dpr * Math.sin(p.rot), dpr * Math.cos(p.rot), p.x * dpr, p.y * dpr);
+          x.beginPath(); x.ellipse(0, 0, p.r, p.r * .55, 0, 0, 6.283); x.fill();
         } else {
-          const c = kind === 'embers' ? a1 : kind === 'dust' ? '255 255 255' : a2;
-          const g = x.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 4);
-          g.addColorStop(0, `rgb(${c} / ${p.a})`); g.addColorStop(1, `rgb(${c} / 0)`);
-          x.fillStyle = g; x.beginPath(); x.arc(p.x, p.y, p.r * 4, 0, 6.283); x.fill();
+          const d = p.r * 8; x.drawImage(sprite, p.x - d / 2, p.y - d / 2, d, d);
         }
       }
+      x.globalAlpha = 1;
+      if (kind === 'petals') x.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     return {
       style(k) {
         if (reduce) return;
-        kind = k; if (!W) { size(); addEventListener('resize', size); }
+        kind = k; if (!W) { size(); addEventListener('resize', () => { size(); colours(); }); }
+        colours();
         P = Array.from({ length: N() }, () => spawn(true));
         if (!run) { run = true; requestAnimationFrame(frame); }
       },
@@ -515,8 +472,8 @@
 
   // ── Public surface for the admin module ───────────────────────────────
   const SHOYO = window.SHOYO = {
-    get state() { return S; }, api, refresh, toast, openSheet, closeSheet, ensureAuth, esc, ICON,
-    registerPasskey, deviceName, navigate, showMedia, shortDate, weekdaysText,
+    get state() { return S; }, api, refresh, toast, openSheet, closeSheet, esc, ICON,
+    navigate, showMedia, shortDate, weekdaysText,
     get current() { return curMedia; },
   };
 

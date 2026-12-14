@@ -7,7 +7,7 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 | Part | What it does |
 |---|---|
 | **Cloudflare Worker** (`src/worker.js`) | Serves the page with today's state already inside, plus the API. Free plan. |
-| **D1 database** (`migrations/`) | Habits, check-ins, reward levels, unlocks, wallpapers, songs, settings and passkeys. Triggers in the database itself refuse edits and deletes, back-dated or future check-ins, and check-ins on rest days. |
+| **D1 database** (`migrations/`) | Habits, check-ins, reward levels, unlocks, wallpapers, songs, settings and settings. Triggers in the database itself refuse edits and deletes, back-dated or future check-ins, and check-ins on rest days. |
 | **Static assets** (`public/` → `dist/`) | Page, fonts, wallpapers and music, served from Cloudflare's CDN with long-lived caching. |
 | **GitHub Action** (`.github/workflows/media.yml`) | Turns uploaded wallpapers and songs into small web files, commits them, and tells the Worker they are ready. |
 
@@ -18,12 +18,10 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - The check-in table's primary key `(habit, day)` makes a duplicate impossible, even when two devices tap at the same moment.
 - Each reward level unlocks once, ever, with a celebration. New levels must need more days than the current streak.
 
-### Access: passwordless passkeys
-Anyone with the link can **see** SHOYO. Only **trusted devices** can complete rituals or change settings.
-- **First device:** tap the lock, enter the setup code (a server-side secret, `SETUP_CODE`), then create a passkey (Face ID, fingerprint or PIN).
-- **After that:** unlock with the passkey. A passkey synced through iCloud Keychain or Google Password Manager works on your other devices too.
-- A trusted device stays signed in for a year, with an HttpOnly, Secure, SameSite=Strict cookie. You can remove devices in Settings → 端末.
-- Every write is also checked against the page's origin, so other sites cannot send requests on your behalf.
+### Access
+SHOYO is open: anyone with the link can view it, complete today's rituals and use Settings. There is no password.
+- The rules still protect your history: past days can't be changed, nothing can be edited or deleted, and a streak can only grow by checking in on the day.
+- Changes must come from the SHOYO page itself; other websites can't send them on your behalf.
 
 ### Wallpapers and themes (Settings → 主題)
 - Drop images or videos (JPG, PNG, WebP, AVIF, MP4, MOV or WebM, up to 80 MB).
@@ -48,9 +46,6 @@ Anyone with the link can **see** SHOYO. Only **trusted devices** can complete ri
    npx wrangler d1 create shoyo
    ```
 2. **Worker secrets:**
-   ```bash
-   npx wrangler secret put SETUP_CODE
-   ```
    ```bash
    npx wrangler secret put MEDIA_HOOK_SECRET
    ```

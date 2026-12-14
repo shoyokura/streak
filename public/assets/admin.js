@@ -5,7 +5,6 @@ const TABS = [
   { id: 'rewards', ja: '褒美', en: 'Rewards' },
   { id: 'themes', ja: '主題', en: 'Themes' },
   { id: 'music', ja: '音楽', en: 'Music' },
-  { id: 'devices', ja: '端末', en: 'Devices' },
 ];
 const EMOJI = ['💻', '📖', '🏋️', '🧘', '🏃', '💃', '🗣️', '✍️', '🎸', '💧', '🥗', '🛌', '🧠', '🎨', '🌅', '🙏', '🧹', '📵'];
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -80,16 +79,7 @@ export function mount(view, A) {
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { A.toast(e.message); } finally { btn.disabled = false; } };
 
   function draw() {
-    if (!S().authed) {
-      panel.innerHTML = `<div class="col" style="align-items:center;justify-content:center;text-align:center">
-        <span class="seal" lang="ja" style="width:46px;height:56px;font-size:19px"><b>翔</b><b>陽</b></span>
-        <h2 style="justify-content:center">Settings are protected</h2>
-        <p class="hint" style="max-width:40ch">Anyone can look at SHOYO, but only your trusted devices can change it. Unlock with your passkey — or set up this device with your setup code.</p>
-        <button class="btn" id="unlock">Trust this device</button></div>`;
-      panel.querySelector('#unlock').onclick = () => A.ensureAuth().then((ok) => ok && draw());
-      return;
-    }
-    ({ habits, rewards, themes, music, devices })[tab]();
+    ({ habits, rewards, themes, music })[tab]();
   }
 
   // ── 習慣 Habits ───────────────────────────────────────────────────────
@@ -442,32 +432,6 @@ export function mount(view, A) {
       else sh.querySelector('#send').disabled = false;
     }
     paint();
-  }
-
-  // ── 端末 Devices ──────────────────────────────────────────────────────
-  async function devices() {
-    panel.innerHTML = `${sideToggle('Devices', 'About')}
-      ${showCol(0) ? `<div class="col"><h2><i lang="ja">端末</i>Trusted devices</h2><ul class="list-a" id="dl"><li class="hint">Loading…</li></ul>
-        <div class="row" style="flex-wrap:wrap"><button class="btn sm" id="addpk">Add a passkey here</button><button class="btn ghost sm" id="out">Sign out this device</button></div></div>` : ''}
-      ${showCol(1) ? `<div class="col"><h2><i lang="ja">安心</i>How access works</h2>
-        <p class="hint">• Anyone with the link can <b>see</b> SHOYO. Only trusted devices can complete rituals or change settings.</p>
-        <p class="hint">• A passkey lives in your phone or laptop (Face ID, fingerprint or PIN). If it syncs through iCloud Keychain or Google Password Manager, your other devices can unlock with it directly.</p>
-        <p class="hint">• A new device can also be trusted with your setup code, which is stored only as a secret on the server.</p>
-        <p class="hint">• A trusted device stays trusted for a year. Removing one here signs it out everywhere.</p></div>` : ''}`;
-    panel.querySelector('#addpk')?.addEventListener('click', (e) => busy(e.target, async () => { await A.registerPasskey('', A.deviceName()); A.toast('Passkey added.'); devices(); }));
-    panel.querySelector('#out')?.addEventListener('click', (e) => busy(e.target, async () => { await A.api('/api/auth/logout', { body: {} }); await A.refresh(); A.toast('Signed out.'); }));
-    const dl = panel.querySelector('#dl');
-    if (!dl) return;
-    try {
-      const d = await A.api('/api/admin/devices');
-      if (tab !== 'devices' || !dl.isConnected) return;
-      paged('dev', dl, d.devices, (k) => `<li><span class="ico">${/iPhone|Android/.test(k.name) ? '📱' : '💻'}</span><span class="t"><b>${esc(k.name)}${k.id === d.current ? ' · this device' : ''}</b><small>Added ${A.shortDate(k.created_at.slice(0, 10))}${k.last_used ? ' · used ' + A.shortDate(k.last_used.slice(0, 10)) : ''}</small></span>${k.id === d.current ? '' : `<button class="btn danger sm" data-rmk="${esc(k.id)}">Remove</button>`}</li>`, 58);
-      dl.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-rmk]'); if (!b) return;
-        if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Sure?'; return; }
-        busy(b, async () => { await A.api(`/api/admin/devices/${b.dataset.rmk}/remove`, { body: {} }); A.toast('Device removed.'); devices(); });
-      });
-    } catch (e) { dl.innerHTML = `<li class="hint">${esc(e.message)}</li>`; }
   }
 
   // ── lifecycle ─────────────────────────────────────────────────────────
