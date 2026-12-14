@@ -1,0 +1,29 @@
+{
+ "id": "elegance",
+ "kind": "video",
+ "title": "Dark Elegance",
+ "fx": 0.48,
+ "fy": 0.35,
+ "w": 3840,
+ "h": 2160,
+ "dur": 13.93,
+ "lqip": "data:image/webp;base64,UklGRrwAAABXRUJQVlA4ILAAAABwBQCdASogABIAPu1kqk2ppaQiMAgBMB2JZQDL4Yza4JgbQkG8Qx/0QFmqU4QonquWtpAAAP70JS0epYFUKMdrqzs8B1V5kf+O1JaIKZu1biYnlHP0h5mz+kIMq1Bk5E02qoBnbkBaJXXpDnWwXztg+OYOatb+CCprzCKyFu9WydZJmtWwqnu5DEq+8XSof3cjYjSGZQZzDOOydARhsKobhtieY6+/LGyPiCxhsHvAAA==",
+ "palette": {
+  "accent": "#6642fa",
+  "ink": "#000001",
+  "mode": "dark",
+  "lum": 0.15
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 851312,
+  "d.webp": 92714,
+  "m.mp4": 486754,
+  "m.webp": 92572
+ }
+}

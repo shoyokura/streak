@@ -1,0 +1,29 @@
+{
+ "id": "smoke",
+ "kind": "video",
+ "title": "Midnight Smoke",
+ "fx": 0.52,
+ "fy": 0.35,
+ "w": 3840,
+ "h": 2160,
+ "dur": 20.47,
+ "lqip": "data:image/webp;base64,UklGRuYAAABXRUJQVlA4INoAAACwBQCdASogABIAPu1qqk8ppiOiMBgIATAdiWIAvk94ANI36qwKyctOXORZ+Y5I8CtUDwGGpwAA/u+Jfbe3dbhHI1jXA7I3wEDGnaZCzP/kc9dRL8KodvNbJzOhCBv6ltl42aJQT77kBpD9zHge03kjKgP1u7JlEGBMKZGnIfRrGPrXnv24y+VCOTpLeVCrt/+zNrGdKrS+6ALQkzyR703g1k1mw3j5V/UJFBiM+p+woSZ58AsXq2VQsrxUDrPmZPHolUJqXavPYNpirJCXBxgaEcmKeHrneQAAAA==",
+ "palette": {
+  "accent": "#e689a7",
+  "ink": "#060609",
+  "mode": "dark",
+  "lum": 0.299
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 2956174,
+  "d.webp": 159784,
+  "m.mp4": 2202485,
+  "m.webp": 91430
+ }
+}

@@ -45,6 +45,9 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
   - The new theme goes live about 3–5 minutes later.
 - **Random:** a different theme on each visit, with no repeats until every theme has shown.
 - **Fixed:** the same theme on every visit.
+- **Built in (14):** 夜 Midnight Skyline, 陽 Sun God, 紅 Crimson Strike, 梅 Silent Bloom, 無 Hollow Eyes, 秋 Autumn Wind, 影 Scarlet Veil, 煙 Midnight Smoke, 雅 Dark Elegance, 笑 Pastel Smile, 冬 Winter Smile, 呪 Cursed Bond, 蒼 Blue Gaze, 星 Galaxy Within.
+  - They are seeded by `migrations/0002_builtin_themes.sql` and `migrations/0004_more_themes.sql`, both written by `scripts/seed-themes.mjs`.
+  - A new kanji in a theme or label must also be added to the font subsets in `public/fonts/*-jp.woff2`.
 
 ### Music (Settings → 音楽)
 - Drop songs (MP3, M4A, AAC, WAV, OGG, Opus or FLAC). Each one is re-encoded to AAC at 64 kbps and cut into 10-second pieces in `public/music/<id>/`. The end of the song is crossfaded into its start, so it loops without a seam.

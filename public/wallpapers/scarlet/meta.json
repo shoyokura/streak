@@ -1,0 +1,29 @@
+{
+ "id": "scarlet",
+ "kind": "video",
+ "title": "Scarlet Veil",
+ "fx": 0.45,
+ "fy": 0.3,
+ "w": 3840,
+ "h": 2160,
+ "dur": 11.7,
+ "lqip": "data:image/webp;base64,UklGRqIAAABXRUJQVlA4IJYAAAAwBQCdASogABIAPu1mqk8ppaOiKA1RMB2JYwAAvhufmNVLelG9on5x45lRb9+A/4YEAgD+0yyTZOckqWYU2ErELjuKdvGUTgSIa6nlj4YR7iro4MVykWYrw3wh2ketCz30pBiba3cTcNYHlZucidIMMpvzeMCRp+fFfjVgBP/Ag8Tp2S4PqH1Qe8w7BScJHlFe5ga4AAA=",
+ "palette": {
+  "accent": "#fa4242",
+  "ink": "#000000",
+  "mode": "dark",
+  "lum": 0.458
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 494931,
+  "d.webp": 26954,
+  "m.mp4": 480146,
+  "m.webp": 28238
+ }
+}

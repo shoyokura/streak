@@ -174,9 +174,11 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   const w2 = await page.evaluate(() => window.SHOYO.current.id);
   assert.notEqual(w1, w2);
   const seen = new Set([w1, w2]);
-  for (let i = 0; i < 3; i++) { await page.click('#shuffle'); await page.waitForTimeout(400); seen.add(await page.evaluate(() => window.SHOYO.current.id)); }
-  assert.equal(seen.size, 5);
-  ok('shuffle cycles through all 5 themes without repeats');
+  const total = await page.evaluate(() => fetch('/api/state').then((r) => r.json()).then((s) => s.media.filter((m) => m.status === 'live').length));
+  assert.ok(total >= 14, `expected at least 14 live themes, got ${total}`);
+  for (let i = 2; i < total; i++) { await page.click('#shuffle'); await page.waitForTimeout(400); seen.add(await page.evaluate(() => window.SHOYO.current.id)); }
+  assert.equal(seen.size, total);
+  ok(`shuffle cycles through all ${total} themes without repeats`);
 
   await page.goto(BASE + '/admin'); await page.waitForTimeout(1200);
   await page.click('[data-tab=themes]'); await page.waitForSelector('.tcard[data-m]');

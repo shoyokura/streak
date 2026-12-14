@@ -1,0 +1,29 @@
+{
+ "id": "gaze",
+ "kind": "video",
+ "title": "Blue Gaze",
+ "fx": 0.53,
+ "fy": 0.3,
+ "w": 2560,
+ "h": 1440,
+ "dur": 9.03,
+ "lqip": "data:image/webp;base64,UklGRpAAAABXRUJQVlA4IIQAAACwBACdASogABIAPu1irVAppSQisBgIATAdiWkAAI917lfA7WUgFc/rT4du0JIcAP7r3ZfBtQz2/ZeWtTVoRqdKMv2nwDFMlC1ipuSQLdiijMFoCNESRDpVE2Xeunps6RYs7QqVvS0CfHkqA9tZrQsJ1OUl8qM1HmHKZGni3ChHIf+wAAA=",
+ "palette": {
+  "accent": "#e8ecf2",
+  "ink": "#000000",
+  "mode": "dark",
+  "lum": 0.286
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 1951780,
+  "d.webp": 25534,
+  "m.mp4": 925104,
+  "m.webp": 14550
+ }
+}

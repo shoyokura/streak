@@ -1,0 +1,29 @@
+{
+ "id": "cursed",
+ "kind": "video",
+ "title": "Cursed Bond",
+ "fx": 0.45,
+ "fy": 0.4,
+ "w": 2560,
+ "h": 1440,
+ "dur": 19.7,
+ "lqip": "data:image/webp;base64,UklGRsYAAABXRUJQVlA4ILoAAAAwBQCdASogABIAPu1kqk2ppaQiMAgBMB2JbACsACFsnkCYwukrLwCLa5nTowkijInxwAD+7MdMcRV7yzm9P0IMpv/vf5IB/t1WewDwexa7OUJN0lr2Gy+znNofhhTPSvi2EYTgbCRYt57VFymwMFBlR5UpKQJjsL9IJGM8IU2G97Fn8momRhQeReEf9QaOssTlOtYKjN3u63ZZIFOzC85M4eWBbokn7fT3Q2rih2VTNuj/Lp503fYAAAA=",
+ "palette": {
+  "accent": "#f74576",
+  "ink": "#020002",
+  "mode": "dark",
+  "lum": 0.24
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 4577627,
+  "d.webp": 104784,
+  "m.mp4": 2651486,
+  "m.webp": 52290
+ }
+}

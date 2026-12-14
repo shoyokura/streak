@@ -1,0 +1,29 @@
+{
+ "id": "smile",
+ "kind": "video",
+ "title": "Pastel Smile",
+ "fx": 0.62,
+ "fy": 0.35,
+ "w": 2560,
+ "h": 1440,
+ "dur": 17.0,
+ "lqip": "data:image/webp;base64,UklGRqoAAABXRUJQVlA4IJ4AAAAwBQCdASogABIAPu1oqk+ppiOiMBgIATAdiWIAwoA1f1xVbTnshP6eavlbIOZrwbGKIAD+7amtRoPnsDZHgzqVueVIKbsNL82EFL+ulq2SKhYB/5t2eUuiFIHclxcCg2+bYNXT2ZqtJAh+3MWh/oC89Y5vROnU9Gz9XYDPtuEuCyryeY7F1vXGUIAMUwbebVB0jrRwiC/FdwbgSAAAAA==",
+ "palette": {
+  "accent": "#f5bb79",
+  "ink": "#624954",
+  "mode": "light",
+  "lum": 0.853
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 3981963,
+  "d.webp": 117176,
+  "m.mp4": 2033418,
+  "m.webp": 60000
+ }
+}

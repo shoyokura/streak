@@ -1,0 +1,29 @@
+{
+ "id": "autumn",
+ "kind": "video",
+ "title": "Autumn Wind",
+ "fx": 0.56,
+ "fy": 0.3,
+ "w": 3840,
+ "h": 2160,
+ "dur": 19.43,
+ "lqip": "data:image/webp;base64,UklGRsIAAABXRUJQVlA4ILYAAABQBQCdASogABIAPu1mqU2ppaOiMAgBMB2JZQC7G1/AVfhaBBR4h921WRmzkj8RhU7cnAAA336LhAu3pBOcHi1j5DjNvzUUs/2uVmB+HgzBzVu9HONylsP6Rp9KaPCxTi8bb9cptQIlDKg99mUK3/Ayw06lxaAtf8h5WP1XYqPjGQvq/C8sEF4HK/rMdVw3OPHaPhNk7v7xcjEXGz1M4A0Tus/DwyB4Bw5XTPijWE51qquUtyMAAA==",
+ "palette": {
+  "accent": "#e6d089",
+  "ink": "#1a1919",
+  "mode": "dark",
+  "lum": 0.531
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 2378581,
+  "d.webp": 57740,
+  "m.mp4": 1079243,
+  "m.webp": 36464
+ }
+}

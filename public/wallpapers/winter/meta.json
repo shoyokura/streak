@@ -1,0 +1,29 @@
+{
+ "id": "winter",
+ "kind": "video",
+ "title": "Winter Smile",
+ "fx": 0.62,
+ "fy": 0.3,
+ "w": 2560,
+ "h": 1440,
+ "dur": 23.73,
+ "lqip": "data:image/webp;base64,UklGRtoAAABXRUJQVlA4IM4AAAAQBgCdASogABIAPu1iqE2ppaOiMAgBMB2JYgCCc6AACoj8kqLfmAnEUPCOlneqStluVIYXwLCcFwAA/rgZ/9G0Ct0USX49t++PSHCwLzaT8RZZkVlhKg5i3vxAUJiRATzT/MJI0fmoqda4uKgpLx04Inf5KEbX2uXcvRLvlcYEtGX8UxYaxqkQ4CWj1y8HCF4JibF6J3HxGkFqxX+bAtqqmxz5zad0hPFx9rHzCWvYwX2Y1r94dFNmTFe3THPQM7Bw5qNC3yFU1q8xYoAAAA==",
+ "palette": {
+  "accent": "#dd925f",
+  "ink": "#2e2018",
+  "mode": "dark",
+  "lum": 0.602
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 5498875,
+  "d.webp": 97970,
+  "m.mp4": 3669738,
+  "m.webp": 58340
+ }
+}

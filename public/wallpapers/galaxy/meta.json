@@ -1,0 +1,29 @@
+{
+ "id": "galaxy",
+ "kind": "video",
+ "title": "Galaxy Within",
+ "fx": 0.6,
+ "fy": 0.45,
+ "w": 2560,
+ "h": 1440,
+ "dur": 16.03,
+ "lqip": "data:image/webp;base64,UklGRrAAAABXRUJQVlA4IKQAAACwBACdASogABIAPu1iqE2ppaOiMAgBMB2JZQDE2BcAGhCT8DlYUw1ueMEW0dgAAOJ2Gxbb8BhDr7gSprsQc+qN1SlS5BkzIqvPy4atWClOB7krDFtVujHTWd0/2W2KBvwDwuyftfLEAsYsAqPFyOB8B5QUjzs0iCwUKaNNVtqzNSqgeVgqc1xgMt40kmR2AOhb9rfJRicKxcMuVL4UNoYQSgAAAA==",
+ "palette": {
+  "accent": "#e6b389",
+  "ink": "#0f100f",
+  "mode": "dark",
+  "lum": 0.552
+ },
+ "files": [
+  "d.mp4",
+  "d.webp",
+  "m.mp4",
+  "m.webp"
+ ],
+ "bytes": {
+  "d.mp4": 3755557,
+  "d.webp": 75866,
+  "m.mp4": 2504472,
+  "m.webp": 63576
+ }
+}

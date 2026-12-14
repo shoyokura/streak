@@ -155,11 +155,11 @@ def process_video(src, out, fx, tmp):
             "-movflags", "+faststart", "-an", "-r", "30"]
     dw = min(1920, w) // 2 * 2
     run("ffmpeg", "-v", "error", "-y", "-i", src, "-vf", f"scale={dw}:-2:flags=lanczos",
-        "-crf", "26", *x264, os.path.join(out, "d.mp4"))
+        "-crf", "26", "-maxrate", "1800k", "-bufsize", "3600k", *x264, os.path.join(out, "d.mp4"))
     cw, ch, cx = crop_box(w, h, 3 / 4, fx)
     run("ffmpeg", "-v", "error", "-y", "-i", src,
         "-vf", f"crop={cw}:{ch}:{cx}:0,scale=960:1280:flags=lanczos",
-        "-crf", "27", *x264, os.path.join(out, "m.mp4"))
+        "-crf", "27", "-maxrate", "1200k", "-bufsize", "2400k", *x264, os.path.join(out, "m.mp4"))
     still = os.path.join(tmp, "still.png")
     frame(src, 0, still)
     img = Image.open(still)
