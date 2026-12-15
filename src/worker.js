@@ -511,15 +511,26 @@ const whyNot = (sh) => (!sh ? 'missing' : sh.opened_at ? 'used' : sh.cancelled_a
 async function shareTap(env, token) {
   const sh = await findShare(env, token);
   const why = whyNot(sh);
-  return why ? usedPage(why) : tapPage(token, sh.label);
+  // Each shown button carries its own random code, so a second tap on that same
+  // button (or a retry after a lost reply) can be recognised as the same open.
+  return why ? usedPage(why) : tapPage(token, sh.label, randomToken(16));
 }
-async function shareOpen(env, url, token) {
+const SAME_OPEN_MS = 15000;
+async function shareOpen(req, env, url, token) {
   const hash = await sha256(token);
+  const n = String((await req.formData().catch(() => null))?.get('n') || '').slice(0, 64);
+  const nonce = n ? await sha256(n) : null;
+  const now = Date.now();
   // One UPDATE decides: of any number of simultaneous opens, exactly one changes the row.
   const r = await env.DB.prepare(
-    'UPDATE shares SET opened_at = ? WHERE token_hash = ? AND opened_at IS NULL AND cancelled_at IS NULL AND expires_at > ?',
-  ).bind(Date.now(), hash, Date.now()).run().catch(() => ({ meta: { changes: 0 } }));
-  if (r.meta.changes !== 1) return usedPage(whyNot(await findShare(env, token)) || 'used');
+    'UPDATE shares SET opened_at = ?, open_nonce = ? WHERE token_hash = ? AND opened_at IS NULL AND cancelled_at IS NULL AND expires_at > ?',
+  ).bind(now, nonce, hash, now).run().catch(() => ({ meta: { changes: 0 } }));
+  if (r.meta.changes !== 1) {
+    // Only the very button that opened it, within 15 s, gets the view again.
+    const sh = await findShare(env, token);
+    const sameOpen = nonce && sh?.open_nonce === nonce && sh.opened_at && now - sh.opened_at < SAME_OPEN_MS;
+    if (!sameOpen) return usedPage(whyNot(sh) || 'used');
+  }
   const shellP = shellOf(env, url);
   return render(env, url, viewFor('guest', await loadState(env)), {}, shellP);
 }
@@ -616,7 +627,7 @@ async function handle(req, env, url, p) {
       switch (true) {
         case p === '/login': return await login(req, env, url);
         case p === '/logout': return redirect('/', clearCookie(url));
-        case !!(m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/)): return await shareOpen(env, url, m[1]);
+        case !!(m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/)): return await shareOpen(req, env, url, m[1]);
         case p === '/api/hooks/media': return await mediaHook(req, env);
         case p === '/api/rum': return await rum(req, env, url);
         case p === '/api/checkin': return await checkin(req, env, need(req, env, url, 'owner'));

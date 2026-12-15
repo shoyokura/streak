@@ -31,6 +31,7 @@ input{width:100%;height:48px;padding:0 16px;border-radius:12px;border:1px solid 
 input:focus{border-color:rgb(255 114 176 / .8)}
 button,.btn{display:inline-flex;align-items:center;justify-content:center;width:100%;height:48px;border:0;border-radius:12px;background:#f4f0e9;color:#120d10;font:500 15px Zen,system-ui,sans-serif;letter-spacing:.04em;cursor:pointer;text-decoration:none;transition:transform .15s}
 button:active,.btn:active{transform:scale(.98)}
+button[aria-busy=true]{opacity:.6;cursor:progress}
 .ghost{background:transparent;color:rgb(244 240 233 / .6);height:auto;font-size:13px;text-decoration:none}
 .err{color:#ff8a8f;font-size:13px}
 .small{font-size:12px;color:rgb(244 240 233 / .42)}
@@ -57,20 +58,23 @@ export const closedPage = () => html({
   body: '<a class="ghost" href="/admin">Owner sign in</a>',
 });
 
+// Shows at once that the tap registered, and ignores further taps for a while.
+const ONCE = `onsubmit="if(this.dataset.busy)return false;this.dataset.busy=1;var f=this,b=f.querySelector('button');b.dataset.t=b.textContent;b.textContent=b.dataset.wait;b.setAttribute('aria-busy','true');setTimeout(function(){delete f.dataset.busy;b.textContent=b.dataset.t;b.removeAttribute('aria-busy')},12000)"`;
+
 export const loginPage = ({ error = '', locked = false, status = 200 } = {}) => html({
   kanji: '鍵', title: 'Settings are locked.', status,
   text: 'Enter your password. This device stays signed in for 30 days.',
-  body: `<form class="card" method="post" action="/login">
+  body: `<form class="card" method="post" action="/login" ${ONCE}>
     <input type="password" name="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required ${locked ? 'disabled' : 'autofocus'}>
     ${error ? `<span class="err" role="alert">${esc(error)}</span>` : ''}
-    <button type="submit" ${locked ? 'disabled' : ''}>Unlock</button>
+    <button type="submit" data-wait="Checking…" ${locked ? 'disabled' : ''}>Unlock</button>
   </form><a class="ghost" href="/">Back</a>`,
 });
 
-export const tapPage = (token, label) => html({
+export const tapPage = (token, label, nonce) => html({
   kanji: '招', title: label ? `For ${label}` : 'You are invited.',
   text: 'This link opens once. When you close or refresh the page, it is gone.',
-  body: `<form method="post" action="/v/${esc(token)}" style="width:100%"><button type="submit">Open</button></form>`,
+  body: `<form method="post" action="/v/${esc(token)}" style="width:100%" ${ONCE}><input type="hidden" name="n" value="${esc(nonce)}"><button type="submit" data-wait="Opening…">Open</button></form>`,
 });
 
 export const usedPage = (why) => html({
