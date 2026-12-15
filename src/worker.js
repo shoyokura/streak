@@ -154,10 +154,13 @@ async function need(req, env, url, want) {
 }
 
 // ─── habits / check-ins / milestones ───────────────────────────────────────
-async function checkin(req, env) {
-  const { habitId } = await body(req);
+async function checkin(req, env, allowed) {
+  allowed.catch(() => {}); // handled below; this only stops an "unhandled rejection" warning
+  let habitId;
+  try { ({ habitId } = await body(req)); } catch (e) { await allowed; throw e; } // strangers get 401 first
   const now = Date.now(), today = dayNum(now), todayStr = dayStr(today);
-  const h = await env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(habitId)).first();
+  // The access check and the habit lookup run together; nothing is written until both pass.
+  const [, h] = await Promise.all([allowed, env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(habitId)).first()]);
   if (!h) throw new HttpError(404, 'No such habit');
   if (today < parseDay(h.start_day)) throw new HttpError(409, `This habit starts on ${h.start_day}.`);
   if (!isRequired(h.weekdays, today)) throw new HttpError(409, 'Today is a rest day for this habit.');
@@ -424,8 +427,9 @@ async function mediaHook(req, env) {
 }
 
 // ─── pages ─────────────────────────────────────────────────────────────────
-async function render(env, url, view, extraHeaders = {}) {
-  const shell = await env.ASSETS.fetch(new Request(new URL('/', url)));
+const shellOf = (env, url) => env.ASSETS.fetch(new Request(new URL('/', url)));
+async function render(env, url, view, extraHeaders = {}, shellP = shellOf(env, url)) {
+  const shell = await shellP;
   const data = JSON.stringify(view).replace(/</g, '\\u003c');
   return new HTMLRewriter()
     .on('script#boot', { element(el) { el.setInnerContent(data, { html: true }); } })
@@ -444,6 +448,7 @@ async function page(req, env, url, wantAdmin) {
   const c = await readCookie(req, env, url);
   // No signed cookie: answer without touching the database.
   if (!c) return wantAdmin ? loginPage() : closedPage();
+  const shellP = shellOf(env, url); // in parallel with the database
   const loaded = await loadState(env);
   const epoch = loaded.set.session_epoch ?? '0';
   const level = levelOf(c, epoch);
@@ -451,7 +456,7 @@ async function page(req, env, url, wantAdmin) {
   const headers = { 'x-shoyo-cache': 'app' };
   // Keep owner devices signed in: renew the year whenever a month of it has passed.
   if (c.o < days(OWNER_DAYS - 30)) headers['set-cookie'] = await makeCookie(env, url, { ...c, o: days(OWNER_DAYS) });
-  return render(env, url, viewFor(level, loaded), headers);
+  return render(env, url, viewFor(level, loaded), headers, shellP);
 }
 
 // ─── sign in, owner link, guest links ─────────────────────────────────────
@@ -502,7 +507,8 @@ async function shareOpen(env, url, token) {
     'UPDATE shares SET opened_at = ? WHERE token_hash = ? AND opened_at IS NULL AND cancelled_at IS NULL AND expires_at > ?',
   ).bind(Date.now(), hash, Date.now()).run().catch(() => ({ meta: { changes: 0 } }));
   if (r.meta.changes !== 1) return usedPage(whyNot(await findShare(env, token)) || 'used');
-  return render(env, url, viewFor('guest', await loadState(env)));
+  const shellP = shellOf(env, url);
+  return render(env, url, viewFor('guest', await loadState(env)), {}, shellP);
 }
 
 async function createShare(req, env, url) {
@@ -554,9 +560,12 @@ export default {
         if (p.startsWith('/o/')) return ownerLinkBad();
         if (p === '/login') return redirect('/admin');
         if (p === '/api/state') {
-          const { c, level } = await access(req, env, url);
-          if (!c || !level) return fail(401, 'Sign in first.');
-          return json(viewFor(level, await loadState(env)));
+          const c = await readCookie(req, env, url); // signature first: strangers never reach the database
+          if (!c) return fail(401, 'Sign in first.');
+          const loaded = await loadState(env);
+          const level = levelOf(c, loaded.set.session_epoch ?? '0');
+          if (!level) return fail(401, 'Sign in first.');
+          return json(viewFor(level, loaded));
         }
         if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
         return fail(405, 'Method not allowed');
@@ -570,7 +579,7 @@ export default {
         case p === '/logout': return redirect('/', clearCookie(url));
         case !!(m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/)): return await shareOpen(env, url, m[1]);
         case p === '/api/hooks/media': return await mediaHook(req, env);
-        case p === '/api/checkin': await need(req, env, url, 'owner'); return await checkin(req, env);
+        case p === '/api/checkin': return await checkin(req, env, need(req, env, url, 'owner'));
         case !p.startsWith('/api/admin/'): return fail(404, 'Not found');
       }
       await need(req, env, url, 'admin');
