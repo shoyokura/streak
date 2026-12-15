@@ -5,6 +5,7 @@ const TABS = [
   { id: 'rewards', ja: '褒美', en: 'Rewards' },
   { id: 'themes', ja: '主題', en: 'Themes' },
   { id: 'music', ja: '音楽', en: 'Music' },
+  { id: 'share', ja: '共有', en: 'Share' },
 ];
 const EMOJI = ['💻', '📖', '🏋️', '🧘', '🏃', '💃', '🗣️', '✍️', '🎸', '💧', '🥗', '🛌', '🧠', '🎨', '🌅', '🙏', '🧹', '📵'];
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -79,7 +80,7 @@ export function mount(view, A) {
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { A.toast(e.message); } finally { btn.disabled = false; } };
 
   function draw() {
-    ({ habits, rewards, themes, music })[tab]();
+    ({ habits, rewards, themes, music, share })[tab]();
   }
 
   // ── 習慣 Habits ───────────────────────────────────────────────────────
@@ -432,6 +433,87 @@ export function mount(view, A) {
       else sh.querySelector('#send').disabled = false;
     }
     paint();
+  }
+
+  // ── 共有 Share ────────────────────────────────────────────────────────
+  const when = (ms) => {
+    const d = new Date(ms + 330 * 60000); // IST
+    return `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  const SHARE_TAG = {
+    waiting: '<span class="badge on">Not opened</span>', opened: '<span class="badge">Opened</span>',
+    expired: '<span class="badge">Expired</span>', cancelled: '<span class="badge">Cancelled</span>',
+  };
+  function share() {
+    const st = S(), links = st.shares || [];
+    panel.innerHTML = `${sideToggle('Guest links', 'Your devices')}
+      ${showCol(0) ? `<div class="col">
+        <div class="row" style="align-items:center"><h2 style="margin-right:auto"><i lang="ja">共有</i>Guest links</h2></div>
+        <form class="row" id="sf"><label class="field grow"><span>For (optional)</span><input class="in" name="label" maxlength="30" placeholder="e.g. Riya"></label>
+          <button class="btn" type="submit" id="mk">Create link</button></form>
+        <ul class="list-a" id="sl"></ul>
+        <p class="hint">Each link opens your home page once, view-only: no check-ins and no settings. Unused links expire after 7 days.</p></div>` : ''}
+      ${showCol(1) ? `<div class="col"><h2><i lang="ja">主</i>Your devices</h2>
+        <p class="hint">Your owner link opens your home page on a new phone or laptop and keeps it signed in for a year. Settings still ask for your password once every 30 days on each device.</p>
+        <button class="btn ghost" id="ol">${st.ownerLink ? 'Make a new owner link' : 'Make your owner link'}</button>
+        <p class="hint">${st.ownerLink ? 'Making a new one stops the old link and signs out every other device.' : 'No owner link yet.'}</p>
+        <span style="flex:1"></span>
+        <div class="row" style="flex-wrap:wrap"><button class="btn ghost sm" id="so">Sign out other devices</button><form method="post" action="/logout"><button class="btn danger sm" type="submit">Sign out here</button></form></div></div>` : ''}`;
+    const sl = panel.querySelector('#sl');
+    if (sl) {
+      paged('shares', sl, links, (x) => `<li class="${x.status === 'waiting' ? 'tap' : ''}" data-s="${x.id}" ${x.status === 'waiting' ? 'tabindex="0"' : ''}>
+          <span class="ico" lang="ja" style="font-family:var(--brush);color:rgb(var(--accent))">${x.status === 'opened' ? '済' : '招'}</span>
+          <span class="t"><b>${esc(x.label || 'Guest link')}</b><small>${x.status === 'opened' ? 'opened ' + when(x.opened) : 'made ' + when(x.created)}</small></span>
+          <span class="r">${SHARE_TAG[x.status]}</span></li>`, 58);
+      const open = (e) => { const li = e.target.closest('li.tap[data-s]'); if (li) cancelSheet(links.find((x) => x.id === li.dataset.s)); };
+      sl.addEventListener('click', open);
+      sl.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
+    }
+    panel.querySelector('#sf')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const label = e.target.label.value.trim();
+      busy(panel.querySelector('#mk'), async () => {
+        const r = await A.api('/api/admin/shares', { body: { label } });
+        linkSheet(r.url, label ? `Link for ${label}` : 'Guest link', 'Opens your home page once, view-only. It is shown only now: copy or send it before closing.');
+        A.refresh();
+      });
+    });
+    panel.querySelector('#ol')?.addEventListener('click', (e) => {
+      const b = e.target;
+      if (st.ownerLink && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: old link stops working'; return; }
+      busy(b, async () => {
+        const r = await A.api('/api/admin/owner-link', { body: {} });
+        linkSheet(r.url, 'Your owner link', 'Open it once on each of your devices. Keep it private: it lets a device see your home page. Shown only now.');
+        A.refresh();
+      });
+    });
+    panel.querySelector('#so')?.addEventListener('click', (e) => {
+      const b = e.target;
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to sign them out'; return; }
+      busy(b, async () => { await A.api('/api/admin/sign-out-others', { body: {} }); A.toast('Every other device is signed out.'); share(); });
+    });
+  }
+  function linkSheet(url, title, note) {
+    const sh = A.openSheet(`<div class="sh-head"><div><h2><span lang="ja" style="font-family:var(--brush);color:rgb(var(--accent));margin-right:8px">招</span>${esc(title)}</h2>
+        <p>${esc(note)}</p></div><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+      <input class="in" id="lnk" readonly value="${esc(url)}" aria-label="Link" style="width:100%;font-size:13px">
+      <div class="actions">${navigator.share ? '<button class="btn ghost sm" id="snd">Send…</button>' : ''}<span style="flex:1"></span><button class="btn sm" id="cp">Copy link</button></div>`);
+    const inp = sh.querySelector('#lnk');
+    inp.addEventListener('focus', () => inp.select());
+    sh.querySelector('#cp').onclick = async (e) => {
+      try { await navigator.clipboard.writeText(url); } catch { inp.focus(); inp.select(); document.execCommand?.('copy'); }
+      e.target.textContent = 'Copied';
+    };
+    sh.querySelector('#snd')?.addEventListener('click', () => navigator.share({ title: 'SHOYO', url }).catch(() => {}));
+  }
+  function cancelSheet(x) {
+    if (!x) return;
+    const sh = A.openSheet(`<div class="sh-head"><div><h2>${esc(x.label || 'Guest link')}</h2><p>Made ${when(x.created)} · not opened yet · expires ${when(x.expires)}</p></div>
+        <button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+      <div class="actions"><span style="flex:1"></span><button class="btn danger sm" id="cx">Cancel this link</button></div>`);
+    sh.querySelector('#cx').onclick = (e) => busy(e.target, async () => {
+      await A.api(`/api/admin/shares/${x.id}/cancel`, { body: {} }); A.closeSheet(); await A.refresh(); A.toast('Link cancelled.');
+    });
   }
 
   // ── lifecycle ─────────────────────────────────────────────────────────

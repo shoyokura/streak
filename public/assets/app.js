@@ -31,11 +31,15 @@
       body: post ? (opts.raw ? opts.body : JSON.stringify(opts.body)) : undefined,
     });
     const data = await r.json().catch(() => ({}));
+    if (r.status === 401 && S.access !== 'guest') { location.assign(path.startsWith('/api/admin/') ? '/admin' : '/'); }
     if (!r.ok) { const e = new Error(data.error || 'Something went wrong.'); e.status = r.status; throw e; }
     return data;
   }
+  const guest = S.access === 'guest';
+  if (guest) root.dataset.guest = '';
   let syncing = null;
   function refresh() {
+    if (guest) return Promise.resolve(); // a guest view is a snapshot: no further requests
     syncing = syncing || api('/api/state').then((s) => {
       S = s; offset = s.now - Date.now(); lastSync = Date.now();
       render(); window.SHOYO_MUSIC?.update(s); dispatchEvent(new CustomEvent('shoyo:state'));
@@ -174,6 +178,7 @@
     const b = e.target.closest('.chk'); if (!b) return;
     const li = b.closest('.habit'), h = habitOf(li);
     if (!h) return;
+    if (guest) { toast('View only'); return; }
     if (h.doneToday) { li.classList.remove('nudge'); void li.offsetWidth; li.classList.add('nudge'); toast('Kept for today · sealed until midnight'); return; }
     if (!h.requiredToday) { toast(h.started ? 'Rest day — nothing to do today.' : `Begins on ${shortDate(h.startDay)}.`); return; }
     e.preventDefault();
@@ -190,7 +195,7 @@
     if (!b || (e.key !== ' ' && e.key !== 'Enter')) return;
     e.preventDefault();
     const li = b.closest('.habit'), h = habitOf(li);
-    if (!h || h.doneToday || !h.requiredToday) return;
+    if (!h || guest || h.doneToday || !h.requiredToday) return;
     complete(h, li);
   });
 
@@ -445,7 +450,7 @@
   // ── Routing (SPA, so music never stops between pages) ────────────────
   let adminMod = null, unmount = null;
   function route() {
-    const admin = location.pathname.startsWith('/admin');
+    const admin = !guest && location.pathname.startsWith('/admin');
     root.dataset.view = admin ? 'admin' : '';
     const nav = $('#navBtn');
     nav.setAttribute('href', admin ? '/' : '/admin');
@@ -466,6 +471,7 @@
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-nav]');
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (a.getAttribute('href').startsWith('/admin') && S.access !== 'admin') return; // full load: the server asks for the password
     e.preventDefault(); navigate(a.getAttribute('href'));
   });
   addEventListener('popstate', route);
@@ -488,6 +494,6 @@
       if (curMedia) startVideo(layers[cur], curMedia);
       import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S })).catch(() => {});
     });
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if (!guest && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 })();

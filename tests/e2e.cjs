@@ -10,6 +10,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8787';
 const SHOTS = process.argv[2] || null;
 const HOOK = process.env.MEDIA_HOOK_SECRET || 'local-hook-secret';
 const TONE = process.env.TONE || '/tmp/tone.mp3';   // any 30–60 s MP3
+const PASSWORD = process.env.TEST_PASSWORD || 'test-pass-123'; // matches ADMIN_PASSWORD in .dev.vars
 const results = [];
 const ok = (name) => { results.push(name); console.log('  ✓', name); };
 const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.png` });
@@ -17,7 +18,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const errors = [];
-  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/403|409|400|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
+  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/401|403|409|400|410|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -29,6 +30,26 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   }, [path, body]);
   const state = () => page.evaluate(() => fetch('/api/state').then((r) => r.json()));
 
+  // ── private by default ───────────────────────────────────────────────
+  await page.goto(BASE);
+  assert.match(await page.textContent('h1'), /private/);
+  assert.equal(await page.$('#list'), null);
+  assert.equal((await page.content()).includes('"habits"'), false);
+  for (const [path, method] of [['/api/state', 'GET'], ['/api/checkin', 'POST'], ['/api/admin/habits', 'POST'], ['/api/admin/shares', 'POST'], ['/api/admin/owner-link', 'POST']]) {
+    const r = await page.evaluate(([p, m]) => fetch(p, { method: m, headers: { 'content-type': 'application/json' }, body: m === 'POST' ? '{}' : undefined }).then((r) => r.status), [path, method]);
+    assert.equal(r, 401, `${method} ${path} without signing in`);
+  }
+  ok('a stranger sees only a closed page; every API call is refused (401)');
+  await page.click('text=Owner sign in');
+  await page.waitForSelector('input[name=password]');
+  await page.fill('input[name=password]', 'wrong-password');
+  await page.click('button[type=submit]');
+  assert.match(await page.textContent('.err'), /Wrong password/);
+  await page.fill('input[name=password]', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForSelector('.admin .tabs');
+  assert.equal(await page.evaluate(() => window.SHOYO.state.access), 'admin');
+  ok('settings ask for the password: wrong one refused, right one opens settings');
   await page.goto(BASE);
   await page.waitForTimeout(2500);
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
@@ -45,7 +66,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   // ── security ─────────────────────────────────────────────────────────
   const xs = await fetch(BASE + '/api/checkin', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'application/json' }, body: '{}' });
   assert.equal(xs.status, 403);
-  ok('open access, but a POST from another website is refused');
+  ok('a POST from another website is refused');
 
   // ── music ────────────────────────────────────────────────────────────
   await page.waitForFunction(() => window.SHOYO_MUSIC && !window.SHOYO_MUSIC.audio.paused && window.SHOYO_MUSIC.audio.currentTime > 0.5, null, { timeout: 15000 });
@@ -286,6 +307,97 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   ok('fixed theme applies on every visit (light mode)');
   await post('/api/admin/settings', { themeMode: 'random' });
 
+  // ── sharing: one-time guest links ────────────────────────────────────
+  await page.goto(BASE + '/admin'); await page.waitForSelector('.admin .tabs');
+  await page.click('[data-tab=share]');
+  await page.fill('#sf input[name=label]', 'Riya');
+  await page.click('#mk');
+  await page.waitForSelector('#lnk');
+  const guestUrl = await page.inputValue('#lnk');
+  assert.match(guestUrl, /\/v\/[A-Za-z0-9_-]{32}$/);
+  await shot(page, 'share-link');
+  await page.click('[data-close]'); await page.waitForTimeout(500);
+  assert.match(await page.textContent('#sl'), /Riya[\s\S]*Not opened/);
+  ok('Settings → Share makes a one-time link and lists it as not opened');
+
+  // Chat apps fetch links for previews: plain GETs must not use the view.
+  for (let i = 0; i < 3; i++) assert.equal((await fetch(guestUrl)).status, 200);
+  const gctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const gp = await gctx.newPage(); watch(gp, 'guest');
+  const gposts = []; gp.on('request', (r) => r.method() === 'POST' && gposts.push(r.url()));
+  await gp.goto(guestUrl);
+  assert.match(await gp.textContent('h1'), /For Riya/);
+  await shot(gp, 'guest-tap');
+  await gp.click('button[type=submit]');
+  await gp.waitForSelector('#list .habit');
+  await gp.waitForTimeout(2500);
+  const gv = await gp.evaluate(() => ({ access: window.SHOYO.state.access, habits: document.querySelectorAll('#list .habit').length, nav: getComputedStyle(document.getElementById('navBtn')).visibility, shares: 'shares' in window.SHOYO.state, video: !!document.querySelector('video'), scroll: document.documentElement.scrollHeight <= innerHeight }));
+  assert.deepEqual(gv, { access: 'guest', habits: gv.habits, nav: 'hidden', shares: false, video: true, scroll: true });
+  assert.ok(gv.habits > 0);
+  await shot(gp, 'guest-view');
+  gposts.length = 0;
+  const chk = await gp.$('.habit .chk');
+  const gbox = await chk.boundingBox();
+  await gp.mouse.move(gbox.x + gbox.width / 2, gbox.y + gbox.height / 2); await gp.mouse.down(); await gp.waitForTimeout(900); await gp.mouse.up();
+  await gp.waitForTimeout(400);
+  assert.match(await gp.textContent('#toast'), /View only/);
+  assert.deepEqual(gposts, [], 'a guest hold sends nothing');
+  const gApi = await gp.evaluate(() => Promise.all([fetch('/api/state').then((r) => r.status), fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"habitId":1}' }).then((r) => r.status)]));
+  assert.deepEqual(gApi, [401, 401]);
+  ok('guest: tap Open → home page, view-only (no check-in, no settings, API refused)');
+  await gp.goto(guestUrl);
+  assert.match(await gp.textContent('h1'), /already been used/);
+  await gp.goto(BASE);
+  assert.match(await gp.textContent('h1'), /private/);
+  await gp.goto(BASE + '/admin');
+  assert.match(await gp.textContent('h1'), /locked/);
+  await gctx.close();
+  ok('the link works once: opening it again says used; the guest cannot reach home or settings');
+
+  // Many opens at the same instant: exactly one gets the page.
+  const race = (await post('/api/admin/shares', {})).body.url;
+  const codes = await Promise.all(Array.from({ length: 10 }, () => fetch(race, { method: 'POST', headers: { origin: BASE } }).then((r) => r.status)));
+  assert.equal(codes.filter((c) => c === 200).length, 1); assert.equal(codes.filter((c) => c === 410).length, 9);
+  const cancelMe = await post('/api/admin/shares', { label: 'Later' });
+  assert.equal((await post(`/api/admin/shares/${cancelMe.body.id}/cancel`, {})).status, 200);
+  assert.equal((await fetch(cancelMe.body.url, { method: 'POST', headers: { origin: BASE } })).status, 410);
+  assert.equal((await fetch(guestUrl.replace(/.{6}$/, 'AAAAAA'), { method: 'POST', headers: { origin: BASE } })).status, 410);
+  ok('10 simultaneous opens → exactly 1 view; cancelled and made-up links refused');
+  await page.evaluate(() => window.SHOYO.refresh()); await page.waitForTimeout(300);
+  assert.match(await page.textContent('#sl'), /Riya[\s\S]*Opened/);
+
+  // ── owner link ───────────────────────────────────────────────────────
+  await page.click('#ol');
+  await page.waitForSelector('#lnk');
+  const ownerUrl = await page.inputValue('#lnk');
+  assert.match(ownerUrl, /\/o\/[A-Za-z0-9_-]{43}$/);
+  await page.click('[data-close]'); await page.waitForTimeout(400);
+  assert.equal((await state()).access, 'admin', 'this device stays signed in after making the owner link');
+  const octx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const op = await octx.newPage(); watch(op, 'owner-device');
+  await op.goto(ownerUrl);
+  await op.waitForSelector('#list .habit');
+  assert.equal(await op.evaluate(() => window.SHOYO.state.access), 'owner');
+  await op.click('#navBtn');
+  await op.waitForSelector('input[name=password]');
+  await op.fill('input[name=password]', PASSWORD); await op.click('button[type=submit]');
+  await op.waitForSelector('.admin .tabs');
+  ok('owner link signs in a new device; its settings still ask for the password');
+  await page.click('[data-tab=share]');
+  await page.click('#so'); await page.click('#so'); await page.waitForTimeout(800);
+  await op.goto(BASE);
+  assert.match(await op.textContent('h1'), /private/);
+  assert.equal((await state()).access, 'admin');
+  await page.click('#ol'); await page.click('#ol'); await page.waitForSelector('#lnk');
+  const ownerUrl2 = await page.inputValue('#lnk');
+  await page.click('[data-close]');
+  await op.goto(ownerUrl);
+  assert.match(await op.textContent('h1'), /no longer works/);
+  await op.goto(ownerUrl2);
+  await op.waitForSelector('#list .habit');
+  await octx.close();
+  ok('sign out other devices works; a new owner link stops the old one');
+
   // ── mobile ───────────────────────────────────────────────────────────
   const storage = await ctx.storageState();
   for (const [name, dev] of [['iphone', devices['iPhone 13']], ['small', { viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }]]) {
@@ -308,7 +420,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
         .filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > pr.bottom + 1 || r.top < pr.top - 1; })
         .map((e) => e.id || e.textContent.trim().slice(0, 20) || e.name);
     });
-    for (const t of ['habits', 'rewards', 'themes', 'music']) {
+    for (const t of ['habits', 'rewards', 'themes', 'music', 'share']) {
       await mp.tap(`[data-tab=${t}]`); await mp.waitForTimeout(700);
       for (const sideIdx of [0, 1]) {
         if (await mp.$(`[data-side="${sideIdx}"]`)) { await mp.tap(`[data-side="${sideIdx}"]`); await mp.waitForTimeout(400); }
@@ -321,7 +433,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
           await shot(mp, `mobile-${name}-admin-step2`);
         }
       }
-      if (t === 'music') await shot(mp, `mobile-${name}-music`);
+      if (t === 'music' || t === 'share') await shot(mp, `mobile-${name}-${t}`);
     }
     await mctx.close();
   }

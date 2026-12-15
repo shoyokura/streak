@@ -12,6 +12,7 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
   - 褒美 add reward levels and see unlocked rewards
   - 主題 wallpapers and themes
   - 音楽 songs
+  - 共有 guest links, your owner link and signing devices out
 - **Music:** the 音 pill at the top left plays and pauses; hover it on a computer for volume. ⏭ appears when you have two or more songs.
 - **⤮** at the bottom right shows another theme. The bottom centre counts down to midnight IST.
 - **Install it like an app:** on iPhone, use Share → Add to Home Screen; on Android, use Chrome's menu → Install app.
@@ -33,7 +34,25 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - Each reward level unlocks once, ever, with a celebration. New levels must need more days than the current streak.
 
 ### Access
-SHOYO is open: anyone with the link can view it, complete today's rituals and use Settings. There is no password.
+SHOYO is private. Who sees what:
+
+| Who | Home page | Tick habits | Settings |
+|---|---|---|---|
+| Anyone without access | a closed page (私) | no | no |
+| Your devices (owner link or password) | yes, signed in for a year | yes | password once every 30 days |
+| A guest with a one-time link | once, view-only | no | no |
+
+- **Your devices:** open your owner link once on a phone or laptop and it stays signed in for a year. Settings → 共有 Share → *Make a new owner link* replaces it; the old link stops working and every other device is signed out.
+- **Settings password:** on each device, Settings asks for the password once every 30 days. Entering it also signs that device in, so the password alone is enough on a new device.
+  - Only a salted PBKDF2 hash is stored, in the Worker secret `ADMIN_PASSWORD`. The password itself is not in this repository or in the database.
+  - After 5 wrong tries from one connection (or 40 from anywhere), sign-in pauses for 15 minutes. Devices already signed in keep working.
+- **Guest links:** Settings → 共有 Share → *Create link*, then copy it or tap *Send…*.
+  - The link first shows an **Open** button. Only that tap uses the view, so WhatsApp, Telegram and other link previews can't use it up.
+  - The guest sees your home page once, read-only: habits, streaks, theme and music, with no ticking and no Settings. Closing or refreshing ends the view; the link then says "already used".
+  - Unused links expire after 7 days. You can cancel a link that hasn't been opened. The list shows when each one was opened.
+  - Only a SHA-256 hash of each link is stored, so a link is shown once, when you make it.
+  - A guest can still take a screenshot; no website can stop that.
+- **Sign out:** Settings → 共有 Share has *Sign out other devices* and *Sign out here*.
 - The rules still protect your history: past days can't be changed, nothing can be edited or deleted, and a streak can only grow by checking in on the day.
 - Changes must come from the SHOYO page itself; other websites can't send them on your behalf.
 
@@ -63,7 +82,7 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
 | Code and media | GitHub: `shoyokura/streak` (branch `main`) |
 | Site and API | Cloudflare Worker `shoyo` (Compute (Workers) → Workers & Pages → shoyo) |
 | Database | Cloudflare D1 database `shoyo` (Storage & Databases → D1) |
-| Worker secrets | Worker `shoyo` → Settings → Variables and Secrets: `GITHUB_TOKEN`, `MEDIA_HOOK_SECRET` |
+| Worker secrets | Worker `shoyo` → Settings → Variables and Secrets: `ADMIN_PASSWORD` (password hash), `SESSION_SECRET`, `GITHUB_TOKEN`, `MEDIA_HOOK_SECRET` |
 | Deploys | Worker `shoyo` → Deployments. Every push to `main` builds and deploys automatically (Cloudflare's GitHub app is installed on the repo). |
 | Upload processing | GitHub → Actions → **media** |
 
@@ -74,6 +93,12 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
   2. Remove the item in Settings and upload it again.
   3. If every upload fails with an error about GitHub, the token has probably expired. Make a new fine-grained token (repository `streak`, **Contents** and **Actions** read and write), then replace `GITHUB_TOKEN` in the Worker's Variables and Secrets.
 - **Music doesn't start:** browsers block sound until you tap. Tap anywhere once, or tap the 音 pill.
+- **Change or reset the password:** turn the new password into a hash, then paste the output as the new value of `ADMIN_PASSWORD` in Cloudflare → shoyo → Settings → Variables and Secrets (type: Secret):
+  ```bash
+  node scripts/hash-password.mjs 'new password'
+  ```
+  Devices that already unlocked Settings stay unlocked until their 30 days end. To sign everyone out as well, use Settings → 共有 Share → *Sign out other devices*, or replace `SESSION_SECRET` with a new random value.
+- **Locked out everywhere:** set a new password as above, then open `/admin` and sign in.
 
 ## Setup from scratch (only if rebuilding elsewhere)
 
@@ -82,6 +107,12 @@ SHOYO is open: anyone with the link can view it, complete today's rituals and us
    npx wrangler d1 create shoyo
    ```
 2. Set the Worker secrets:
+   ```bash
+   node scripts/hash-password.mjs 'your password' | npx wrangler secret put ADMIN_PASSWORD
+   ```
+   ```bash
+   openssl rand -hex 32 | npx wrangler secret put SESSION_SECRET
+   ```
    ```bash
    npx wrangler secret put MEDIA_HOOK_SECRET
    ```
@@ -118,7 +149,7 @@ npm run dev
 BASE=http://localhost:8787 node tests/e2e.cjs
 ```
 
-Local secrets go in `.dev.vars`, which is git-ignored.
+Local secrets go in `.dev.vars`, which is git-ignored. The end-to-end test signs in with `TEST_PASSWORD` (default `test-pass-123`), so put the hash of that password in `.dev.vars` as `ADMIN_PASSWORD`, along with any random `SESSION_SECRET`.
 
 ## Free-tier limits (₹0/month)
 

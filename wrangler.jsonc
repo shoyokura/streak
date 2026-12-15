@@ -9,7 +9,7 @@
     "binding": "ASSETS",
     // Pages and the API go through the Worker; everything else is served
     // straight from Cloudflare's edge as static files.
-    "run_worker_first": ["/", "/admin", "/admin/*", "/api/*"]
+    "run_worker_first": ["/", "/admin", "/admin/*", "/api/*", "/v/*", "/o/*", "/login", "/logout"]
   },
   "d1_databases": [
     {
@@ -24,5 +24,6 @@
     "GITHUB_BRANCH": "main"
   },
   "observability": { "enabled": true }
-  // Secrets (never in code): SETUP_CODE, GITHUB_TOKEN, MEDIA_HOOK_SECRET
+  // Secrets (never in code): ADMIN_PASSWORD (a PBKDF2 hash, see scripts/hash-password.mjs),
+  // SESSION_SECRET, GITHUB_TOKEN, MEDIA_HOOK_SECRET
 }

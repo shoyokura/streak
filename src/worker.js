@@ -4,6 +4,11 @@
 import {
   dayNum, dayStr, parseDay, nextResetMs, isRequired, computeStreak, history, newlyReached,
 } from './streak.js';
+import {
+  readCookie, makeCookie, clearCookie, levelOf, epochOf, checkPassword, lockedOut, recordFailure,
+  randomToken, sha256, days, OWNER_DAYS, ADMIN_DAYS, SHARE_DAYS,
+} from './auth.js';
+import { closedPage, loginPage, tapPage, usedPage, ownerLinkBad, tooMany, SECURITY_HEADERS } from './gate.js';
 
 const MAX_UPLOAD = 80 * 1024 * 1024;
 const STALE_MS = 60 * 60 * 1000; // the media workflow times out after 40 minutes
@@ -62,10 +67,10 @@ async function promoteBuilt(env, rows, table) {
   }
 }
 
-async function loadState(env, req) {
+async function loadState(env) {
   const now = Date.now();
   const today = dayNum(now);
-  const [habits, checkins, milestones, unlocks, media, tracks, settings] = await env.DB.batch([
+  const [habits, checkins, milestones, unlocks, media, tracks, settings, shares] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM habits ORDER BY id'),
     env.DB.prepare('SELECT habit_id, day FROM checkins'),
     env.DB.prepare('SELECT id, habit_id, days, reward FROM milestones ORDER BY habit_id, days'),
@@ -73,6 +78,7 @@ async function loadState(env, req) {
     env.DB.prepare("SELECT id, kind, title, status, meta, fx, fy, error, created_at FROM media WHERE status <> 'removed' ORDER BY created_at, id"),
     env.DB.prepare("SELECT id, title, status, meta, error, created_at FROM tracks WHERE status <> 'removed' ORDER BY created_at, id"),
     env.DB.prepare('SELECT key, value FROM settings'),
+    env.DB.prepare('SELECT id, label, created_at, expires_at, opened_at, cancelled_at FROM shares ORDER BY created_at DESC LIMIT 60'),
   ]);
   const byHabit = new Map();
   for (const c of checkins.results) {
@@ -84,7 +90,7 @@ async function loadState(env, req) {
   await promoteBuilt(env, tracks.results, 'tracks');
   const set = Object.fromEntries(settings.results.map((s) => [s.key, s.value]));
 
-  return {
+  const state = {
     now, today: dayStr(today), nextReset: nextResetMs(now),
     habits: habits.results.map((h) => {
       const input = { startDay: parseDay(h.start_day), mask: h.weekdays, days: byHabit.get(h.id) || new Set(), today };
@@ -115,6 +121,36 @@ async function loadState(env, req) {
       musicMode: set.music_mode || 'random', musicId: set.music_id || '',
     },
   };
+  const shareList = shares.results.map((x) => ({
+    id: x.id, label: x.label, created: x.created_at, expires: x.expires_at,
+    status: x.opened_at ? 'opened' : x.cancelled_at ? 'cancelled' : x.expires_at <= now ? 'expired' : 'waiting',
+    opened: x.opened_at || null,
+  }));
+  return { state, set, shareList, ownerLink: !!set.owner_key_hash };
+}
+
+// What each kind of visitor gets to see.
+function viewFor(level, loaded) {
+  const s = { ...loaded.state, access: level };
+  if (level === 'admin') return { ...s, shares: loaded.shareList, ownerLink: loaded.ownerLink };
+  if (level === 'guest') {
+    s.media = s.media.filter((m) => m.status === 'live').map(({ error, ...m }) => m);
+    s.tracks = s.tracks.filter((t) => t.status === 'live').map(({ error, ...t }) => t);
+  }
+  return s;
+}
+
+// The device's access level, checked against the current sign-out epoch.
+async function access(req, env, url) {
+  const c = await readCookie(req, env, url);
+  if (!c) return { c: null, level: null };
+  return { c, level: levelOf(c, await epochOf(env)) };
+}
+async function need(req, env, url, want) {
+  const { level } = await access(req, env, url);
+  if (!level) throw new HttpError(401, 'Sign in first.');
+  if (want === 'admin' && level !== 'admin') throw new HttpError(401, 'Settings are locked. Enter your password.');
+  return level;
 }
 
 // ─── habits / check-ins / milestones ───────────────────────────────────────
@@ -388,24 +424,118 @@ async function mediaHook(req, env) {
 }
 
 // ─── pages ─────────────────────────────────────────────────────────────────
-async function page(req, env, url) {
-  const [shell, state] = await Promise.all([
-    env.ASSETS.fetch(new Request(new URL('/', url))),
-    loadState(env, req),
-  ]);
-  const data = JSON.stringify(state).replace(/</g, '\\u003c');
+async function render(env, url, view, extraHeaders = {}) {
+  const shell = await env.ASSETS.fetch(new Request(new URL('/', url)));
+  const data = JSON.stringify(view).replace(/</g, '\\u003c');
   return new HTMLRewriter()
     .on('script#boot', { element(el) { el.setInnerContent(data, { html: true }); } })
     .transform(new Response(shell.body, {
       headers: {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-        'referrer-policy': 'same-origin',
-        'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-        'content-security-policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        'x-robots-tag': 'noindex',
+        ...SECURITY_HEADERS,
+        ...extraHeaders,
       },
     }));
+}
+
+async function page(req, env, url, wantAdmin) {
+  const c = await readCookie(req, env, url);
+  // No signed cookie: answer without touching the database.
+  if (!c) return wantAdmin ? loginPage() : closedPage();
+  const loaded = await loadState(env);
+  const epoch = loaded.set.session_epoch ?? '0';
+  const level = levelOf(c, epoch);
+  if (!level || (wantAdmin && level !== 'admin')) return wantAdmin ? loginPage() : closedPage();
+  const headers = { 'x-shoyo-cache': 'app' };
+  // Keep owner devices signed in: renew the year whenever a month of it has passed.
+  if (c.o < days(OWNER_DAYS - 30)) headers['set-cookie'] = await makeCookie(env, url, { ...c, o: days(OWNER_DAYS) });
+  return render(env, url, viewFor(level, loaded), headers);
+}
+
+// ─── sign in, owner link, guest links ─────────────────────────────────────
+const redirect = (to, cookie) => new Response(null, { status: 303, headers: { location: to, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) } });
+
+async function login(req, env, url) {
+  if (await lockedOut(env, req)) return loginPage({ error: 'Too many tries. Wait 15 minutes.', locked: true, status: 429 });
+  const form = await req.formData().catch(() => null);
+  const password = form?.get('password');
+  if (!password || !(await checkPassword(env, password))) {
+    await recordFailure(env, req);
+    return loginPage({ error: 'Wrong password.', status: 401 });
+  }
+  const epoch = await epochOf(env);
+  const c = await readCookie(req, env, url);
+  const o = levelOf(c, epoch) ? Math.max(c.o, days(OWNER_DAYS)) : days(OWNER_DAYS);
+  return redirect('/admin', await makeCookie(env, url, { o, a: days(ADMIN_DAYS), e: epoch }));
+}
+
+async function ownerLink(req, env, url, key) {
+  if (await lockedOut(env, req)) return tooMany();
+  const want = await env.DB.prepare("SELECT value FROM settings WHERE key = 'owner_key_hash'").first('value');
+  if (!want || want !== await sha256(key)) {
+    await recordFailure(env, req);
+    return ownerLinkBad();
+  }
+  const epoch = await epochOf(env);
+  const c = await readCookie(req, env, url);
+  const a = levelOf(c, epoch) ? c.a : 0;
+  return redirect('/', await makeCookie(env, url, { o: days(OWNER_DAYS), a, e: epoch }));
+}
+
+const findShare = async (env, token) =>
+  env.DB.prepare('SELECT * FROM shares WHERE token_hash = ?').bind(await sha256(token)).first();
+const whyNot = (sh) => (!sh ? 'missing' : sh.opened_at ? 'used' : sh.cancelled_at ? 'cancelled' : sh.expires_at <= Date.now() ? 'expired' : '');
+
+// GET only shows a button: chat apps fetch links to build previews, and that
+// must not use up the one view. Opening is the POST that the button sends.
+async function shareTap(env, token) {
+  const sh = await findShare(env, token);
+  const why = whyNot(sh);
+  return why ? usedPage(why) : tapPage(token, sh.label);
+}
+async function shareOpen(env, url, token) {
+  const hash = await sha256(token);
+  // One UPDATE decides: of any number of simultaneous opens, exactly one changes the row.
+  const r = await env.DB.prepare(
+    'UPDATE shares SET opened_at = ? WHERE token_hash = ? AND opened_at IS NULL AND cancelled_at IS NULL AND expires_at > ?',
+  ).bind(Date.now(), hash, Date.now()).run().catch(() => ({ meta: { changes: 0 } }));
+  if (r.meta.changes !== 1) return usedPage(whyNot(await findShare(env, token)) || 'used');
+  return render(env, url, viewFor('guest', await loadState(env)));
+}
+
+async function createShare(req, env, url) {
+  const b = await body(req);
+  const label = clean(b.label, 30);
+  const now = Date.now();
+  const open = await env.DB.prepare('SELECT COUNT(*) AS n FROM shares WHERE opened_at IS NULL AND cancelled_at IS NULL AND expires_at > ?').bind(now).first('n');
+  if (open >= 20) throw new HttpError(400, 'You have 20 unused links. Cancel some first.');
+  const token = randomToken(24);
+  const id = [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  await env.DB.prepare('INSERT INTO shares (id, token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, await sha256(token), label, now, now + SHARE_DAYS * 86400000).run();
+  return json({ ok: true, id, url: `${url.origin}/v/${token}` }, 201);
+}
+async function cancelShare(env, id) {
+  const r = await env.DB.prepare('UPDATE shares SET cancelled_at = ? WHERE id = ? AND opened_at IS NULL AND cancelled_at IS NULL').bind(Date.now(), id).run();
+  if (!r.meta.changes) throw new HttpError(404, 'That link is already used, cancelled or gone.');
+  return json({ ok: true });
+}
+
+// A new epoch signs out every device; this one gets a fresh cookie straight away.
+async function newEpoch(env, url, extra = []) {
+  const epoch = String(Date.now());
+  await env.DB.batch([env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'session_epoch'").bind(epoch), ...extra]);
+  return makeCookie(env, url, { o: days(OWNER_DAYS), a: days(ADMIN_DAYS), e: epoch });
+}
+async function newOwnerLink(env, url) {
+  const key = randomToken(32);
+  const cookie = await newEpoch(env, url, [env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'owner_key_hash'").bind(await sha256(key))]);
+  return json({ ok: true, url: `${url.origin}/o/${key}` }, 200, { 'set-cookie': cookie });
+}
+async function signOutOthers(env, url) {
+  return json({ ok: true }, 200, { 'set-cookie': await newEpoch(env, url) });
 }
 
 // ─── router ────────────────────────────────────────────────────────────────
@@ -414,17 +544,37 @@ export default {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
-      if (req.method === 'GET' && (p === '/' || p === '/admin' || p.startsWith('/admin/'))) return await page(req, env, url);
-      if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
-
-      if (req.method === 'GET' && p === '/api/state') return json(await loadState(env, req));
+      const home = p === '/', admin = p === '/admin' || p.startsWith('/admin/');
+      let m;
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        if (home || admin) return await page(req, env, url, admin);
+        if ((m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/))) return await shareTap(env, m[1]);
+        if ((m = p.match(/^\/o\/([A-Za-z0-9_-]{20,64})$/))) return await ownerLink(req, env, url, m[1]);
+        if (p.startsWith('/v/')) return usedPage('missing');
+        if (p.startsWith('/o/')) return ownerLinkBad();
+        if (p === '/login') return redirect('/admin');
+        if (p === '/api/state') {
+          const { c, level } = await access(req, env, url);
+          if (!c || !level) return fail(401, 'Sign in first.');
+          return json(viewFor(level, await loadState(env)));
+        }
+        if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
+        return fail(405, 'Method not allowed');
+      }
       if (req.method !== 'POST') return fail(405, 'Method not allowed');
       // CSRF: state-changing calls must come from this site (the hook is signed instead).
-      if (req.method === 'POST' && p !== '/api/hooks/media' && req.headers.get('origin') !== url.origin) return fail(403, 'Cross-site request refused');
+      if (p !== '/api/hooks/media' && req.headers.get('origin') !== url.origin) return fail(403, 'Cross-site request refused');
 
-      let m;
       switch (true) {
-        case p === '/api/checkin': return await checkin(req, env);
+        case p === '/login': return await login(req, env, url);
+        case p === '/logout': return redirect('/', clearCookie(url));
+        case !!(m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/)): return await shareOpen(env, url, m[1]);
+        case p === '/api/hooks/media': return await mediaHook(req, env);
+        case p === '/api/checkin': await need(req, env, url, 'owner'); return await checkin(req, env);
+        case !p.startsWith('/api/admin/'): return fail(404, 'Not found');
+      }
+      await need(req, env, url, 'admin');
+      switch (true) {
         case p === '/api/admin/habits': return await createHabit(req, env);
         case p === '/api/admin/milestones': return await addMilestone(req, env);
         case p === '/api/admin/settings': return await saveSettings(req, env);
@@ -432,7 +582,10 @@ export default {
         case !!(m = p.match(/^\/api\/admin\/media\/([a-z0-9-]{1,48})$/)): return await updateMedia(req, env, m[1]);
         case !!(m = p.match(/^\/api\/admin\/media\/([a-z0-9-]{1,48})\/remove$/)): return await removeMedia(req, env, m[1]);
         case !!(m = p.match(/^\/api\/admin\/tracks\/([a-z0-9-]{1,48})\/remove$/)): return await removeTrack(req, env, m[1]);
-        case p === '/api/hooks/media': return await mediaHook(req, env);
+        case p === '/api/admin/shares': return await createShare(req, env, url);
+        case !!(m = p.match(/^\/api\/admin\/shares\/([a-f0-9]{8})\/cancel$/)): return await cancelShare(env, m[1]);
+        case p === '/api/admin/owner-link': return await newOwnerLink(env, url);
+        case p === '/api/admin/sign-out-others': return await signOutOthers(env, url);
         default: return fail(404, 'Not found');
       }
     } catch (e) {

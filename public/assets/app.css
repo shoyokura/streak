@@ -367,3 +367,6 @@ input[type=date].in{color-scheme:inherit}
 #hf.split[data-at="0"] .step[data-step="1"],#hf.split[data-at="1"] .step[data-step="0"]{display:none}
 #hf.split[data-at="0"] #stepBack,#hf.split[data-at="0"] #create,#hf.split[data-at="1"] #stepNext{display:none}
 .btn.grow{flex:1}
+/* guest view: read-only, no way into settings */
+[data-guest] #navBtn{visibility:hidden}
+[data-guest] .chk{cursor:default}
