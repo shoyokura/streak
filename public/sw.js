@@ -2,7 +2,10 @@
 // Check-ins always need the network: the server's clock decides the day.
 const VERSION = '__VERSION__';
 const STATIC = `shoyo-static-${VERSION}`;
-const PAGES = 'shoyo-pages-2'; // pages from before the site was private are dropped
+// Saved pages belong to one version: a page is only ever shown together with
+// the scripts it was built with.
+const PAGES = `shoyo-pages-${VERSION}`;
+const mine = async (res) => res.ok && res.headers.get('x-shoyo-cache') === 'app' && (await res.clone().text()).includes(`data-v="${VERSION}"`);
 const PRECACHE = __PRECACHE__;
 
 self.addEventListener('install', (e) => {
@@ -34,8 +37,8 @@ self.addEventListener('fetch', (e) => {
     const net = fetch(req).then(async (res) => {
       if (key) {
         const c = await caches.open(PAGES);
-        if (res.ok && res.headers.get('x-shoyo-cache') === 'app') await c.put(key, res.clone());
-        else await c.delete(key); // signed out, or settings locked again
+        if (await mine(res)) await c.put(key, res.clone());
+        else await c.delete(key); // signed out, settings locked again, or a newer version (kept after this one updates)
       }
       return res;
     });
@@ -54,4 +57,15 @@ self.addEventListener('fetch', (e) => {
     })));
   }
   // Video, music (range requests) and the API go straight to the network.
+});
+
+// After a change (a tick, a new theme...) the page asks for fresh saved copies.
+self.addEventListener('message', (e) => {
+  if (e.data !== 'refresh-pages') return;
+  e.waitUntil((async () => {
+    const c = await caches.open(PAGES);
+    for (const key of ['/', '/admin']) {
+      try { const r = await fetch(key, { credentials: 'same-origin' }); if (await mine(r)) await c.put(key, r); else await c.delete(key); } catch { /* next visit fetches it */ }
+    }
+  })());
 });

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-v="__VERSION__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -16,7 +16,18 @@
 <link rel="preload" href="/fonts/zenkaku-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/shippori-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/yuji-jp.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/app.css">
+<script>
+/* Safety net: if this page's script or styles can't load (for example a copy
+   saved by an older version), forget the saved copy and reload once. */
+window.__heal = function () {
+  try { if (sessionStorage.getItem('shoyo.healed')) return; sessionStorage.setItem('shoyo.healed', '1'); } catch (e) { return; }
+  var go = function () { location.reload(); };
+  if (!window.caches) return go();
+  caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('shoyo-pages') === 0; }).map(function (k) { return caches.delete(k); })); }).then(go, go);
+};
+addEventListener('load', function () { setTimeout(function () { if (!window.SHOYO) window.__heal(); }, 3000); });
+</script>
+<link rel="stylesheet" href="/assets/app.css" onerror="__heal()">
 <script id="boot" type="application/json"></script>
 <script>
 /* Runs before first paint: choose today's wallpaper/theme so the right colours
@@ -128,6 +139,6 @@
 <div class="cele" id="cele" hidden><canvas id="burst"></canvas><div class="card glass" id="celeCard" role="alertdialog" aria-live="assertive"></div></div>
 <div class="toast glass" id="toast" role="status" aria-live="polite"></div>
 
-<script src="/assets/app.js"></script>
+<script src="/assets/app.js" onerror="__heal()"></script>
 </body>
 </html>

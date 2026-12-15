@@ -28,7 +28,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   // as the app does after a change; the next visit then shows the change.
   const post = (path, body) => page.evaluate(async ([path, body]) => {
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    try { await caches.delete('shoyo-pages-2'); } catch {}
+    try { for (const k of await caches.keys()) if (k.startsWith('shoyo-pages')) await caches.delete(k); } catch {}
     return { status: r.status, body: await r.json().catch(() => ({})) };
   }, [path, body]);
   const state = () => page.evaluate(() => fetch('/api/state').then((r) => r.json()));

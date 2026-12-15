@@ -9,6 +9,15 @@
   const ADMIN_JS = '/assets/admin.js';
   const MUSIC_JS = '/assets/music.js';
   let S = window.__B || {};
+  // ── Load timings (sent once per visit from your own devices) ──────────
+  const T = { errors: [] };
+  const mark = (k) => { if (T[k] == null) T[k] = Math.round(performance.now()); };
+  addEventListener('error', (e) => {
+    if (T.errors.length >= 6) return;
+    const el = e.target;
+    T.errors.push(el && el !== window ? `load failed: ${(el.src || el.href || el.currentSrc || el.tagName || '').toString().replace(location.origin, '')}` : String(e.message || e.error).slice(0, 160));
+  }, true);
+  addEventListener('unhandledrejection', (e) => { if (T.errors.length < 6) T.errors.push('promise: ' + String(e.reason?.message || e.reason).slice(0, 160)); });
   // A page opened from the copy kept on this device carries older numbers:
   // show it at once, fetch the latest straight away, and hold check-ins until then.
   let stale = !S.now || Math.abs(Date.now() - S.now) > 15000;
@@ -38,7 +47,7 @@
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && S.access !== 'guest') {
       // Signed out (or settings locked again): drop the kept copy, then reload.
-      try { await caches.delete('shoyo-pages-2'); } catch {}
+      await dropPages();
       location.assign(path.startsWith('/api/admin/') ? '/admin' : '/');
     }
     if (!r.ok) { const e = new Error(data.error || 'Something went wrong.'); e.status = r.status; throw e; }
@@ -49,17 +58,11 @@
   // next visit opens instantly with the change already in it.
   let keepT = 0;
   function keepFresh() {
-    if (!('caches' in window)) return;
     clearTimeout(keepT);
-    keepT = setTimeout(async () => {
-      try {
-        const c = await caches.open('shoyo-pages-2');
-        for (const key of ['/', '/admin']) {
-          const r = await fetch(key, { credentials: 'same-origin' });
-          if (r.ok && r.headers.get('x-shoyo-cache') === 'app') await c.put(key, r); else await c.delete(key);
-        }
-      } catch { /* the next visit fetches it instead */ }
-    }, 1200);
+    keepT = setTimeout(() => navigator.serviceWorker?.controller?.postMessage('refresh-pages'), 1200);
+  }
+  async function dropPages() {
+    try { for (const k of await caches.keys()) if (k.startsWith('shoyo-pages')) await caches.delete(k); } catch {}
   }
   const guest = S.access === 'guest';
   if (guest) root.dataset.guest = '';
@@ -67,7 +70,7 @@
   function refresh() {
     if (guest) return Promise.resolve(); // a guest view is a snapshot: no further requests
     syncing = syncing || api('/api/state').then((s) => {
-      S = s; offset = s.now - Date.now(); lastSync = Date.now();
+      S = s; offset = s.now - Date.now(); lastSync = Date.now(); mark('fresh');
       if (stale) { stale = false; delete root.dataset.stale; }
       render(); window.SHOYO_MUSIC?.update(s); dispatchEvent(new CustomEvent('shoyo:state'));
     }).catch(() => {}).finally(() => { syncing = null; });
@@ -368,7 +371,8 @@
     v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.disablePictureInPicture = true;
     v.preload = 'auto';
     v.src = m.base + (portrait() ? 'm.mp4' : 'd.mp4');
-    v.addEventListener('playing', () => v.classList.add('ready'), { once: true });
+    v.addEventListener('playing', () => { v.classList.add('ready'); mark('video'); T.videoFile = v.currentSrc.replace(location.origin, ''); }, { once: true });
+    v.addEventListener('waiting', () => { T.videoStalls = (T.videoStalls || 0) + 1; });
     layer.appendChild(v);
     v.play().catch(() => {});
   }
@@ -386,6 +390,7 @@
       if (!instant) { layer.classList.add('on'); layers[cur].classList.remove('on'); const old = layers[cur]; cur = 1 - cur; setTimeout(() => old.querySelector('video')?.remove(), 1800); }
       applyPalette(m); startVideo(layer, m);
     };
+    if (instant) img.addEventListener('load', () => mark('poster'), { once: true });
     if (img.getAttribute('src') === src) return go();
     img.src = src;
     if (instant) go(); else img.decode().then(go, go);
@@ -506,16 +511,38 @@
 
   // ── Public surface for the admin module ───────────────────────────────
   const SHOYO = window.SHOYO = {
-    get state() { return S; }, api, refresh, toast, openSheet, closeSheet, esc, ICON,
+    get state() { return S; }, api, refresh, toast, openSheet, closeSheet, esc, ICON, dropPages,
     navigate, showMedia, shortDate, weekdaysText,
     get current() { return curMedia; },
   };
 
   // ── Boot ──────────────────────────────────────────────────────────────
   route();
+  mark('habits');
+  T.cached = stale;
   if (stale && !guest) refresh();
   // Music first: its opening piece is small and usually already on this device.
-  import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S })).catch(() => {});
+  import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S }))
+    .then(() => window.SHOYO_MUSIC?.audio.addEventListener('playing', () => mark('music'), { once: true })).catch(() => {});
+  // Report how this visit loaded, once, about 25 s in (or when leaving sooner).
+  let sent = false;
+  function report() {
+    if (sent || guest) return; sent = true;
+    const n = performance.getEntriesByType('navigation')[0] || {};
+    const fcp = performance.getEntriesByType('paint').find((x) => x.name === 'first-contentful-paint');
+    const c = navigator.connection || {};
+    const slow = performance.getEntriesByType('resource').filter((r) => r.duration > 800)
+      .map((r) => `${r.name.replace(location.origin, '')} ${Math.round(r.duration)}ms ${Math.round((r.transferSize || 0) / 1024)}KB`).slice(0, 8);
+    const body = {
+      v: root.dataset.v, cached: T.cached, theme: curMedia?.id,
+      nav: { type: n.type, ttfb: Math.round(n.responseStart || 0), dom: Math.round(n.domContentLoadedEventEnd || 0), load: Math.round(n.loadEventEnd || 0), kb: Math.round((n.transferSize || 0) / 1024), sw: n.workerStart > 0 },
+      fcp: Math.round(fcp?.startTime || 0), habits: T.habits, poster: T.poster, fresh: T.fresh, music: T.music, video: T.video, videoFile: T.videoFile, videoStalls: T.videoStalls || 0,
+      net: { type: c.effectiveType, down: c.downlink, rtt: c.rtt, saveData: c.saveData }, screen: `${innerWidth}x${innerHeight}`, slow, errors: T.errors,
+    };
+    fetch('/api/rum', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+  }
+  setTimeout(report, 25000);
+  addEventListener('pagehide', report);
   showMedia(window.__W || (S.media || []).find((m) => m.status === 'live'), true);
   addEventListener('load', () => {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));

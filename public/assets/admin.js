@@ -490,7 +490,7 @@ export function mount(view, A) {
     panel.querySelector('#lo')?.addEventListener('submit', async (e) => {
       // Forget the copy of your page kept on this device before signing out.
       e.preventDefault();
-      try { await caches.delete('shoyo-pages-2'); await caches.delete('shoyo-music-start'); } catch {}
+      await A.dropPages(); try { await caches.delete('shoyo-music-start'); } catch {}
       e.target.submit();
     });
     panel.querySelector('#so')?.addEventListener('click', (e) => {

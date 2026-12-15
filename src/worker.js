@@ -462,6 +462,16 @@ async function page(req, env, url, wantAdmin) {
   return render(env, url, viewFor(level, loaded), headers, shellP);
 }
 
+// Load timings from your own devices, written to the Worker logs (Cloudflare →
+// shoyo → Logs) to find what makes a visit slow. Nothing is stored in the database.
+async function rum(req, env, url) {
+  if (!(await readCookie(req, env, url))) return fail(401, 'Sign in first.');
+  const raw = (await req.text()).slice(0, 8000);
+  let data; try { data = JSON.parse(raw); } catch { return fail(400, 'Bad report'); }
+  console.log(JSON.stringify({ rum: data, colo: req.cf?.colo, country: req.cf?.country, proto: req.cf?.httpProtocol }));
+  return new Response(null, { status: 204 });
+}
+
 // ─── sign in, owner link, guest links ─────────────────────────────────────
 const redirect = (to, cookie) => new Response(null, { status: 303, headers: { location: to, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) } });
 
@@ -608,6 +618,7 @@ async function handle(req, env, url, p) {
         case p === '/logout': return redirect('/', clearCookie(url));
         case !!(m = p.match(/^\/v\/([A-Za-z0-9_-]{20,64})$/)): return await shareOpen(env, url, m[1]);
         case p === '/api/hooks/media': return await mediaHook(req, env);
+        case p === '/api/rum': return await rum(req, env, url);
         case p === '/api/checkin': return await checkin(req, env, need(req, env, url, 'owner'));
         case !p.startsWith('/api/admin/'): return fail(404, 'Not found');
       }

@@ -27,7 +27,7 @@ const fonts = readdirSync(`${DIST}/fonts`).map((f) => `/fonts/${f}`);
 const precache = [...Object.values(map), ...fonts, '/manifest.webmanifest', '/icons/icon-192.png'];
 const version = hash(JSON.stringify(map) + fonts.join());
 
-writeFileSync(`${DIST}/index.html`, replaceAll(read('/index.html')));
+writeFileSync(`${DIST}/index.html`, replaceAll(read('/index.html')).replace('__VERSION__', version));
 writeFileSync(`${DIST}/sw.js`, read('/sw.js')
   .replace('__VERSION__', version)
   .replace('__PRECACHE__', JSON.stringify(precache)));
