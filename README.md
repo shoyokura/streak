@@ -26,6 +26,11 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 | **Static assets** (`public/` → `dist/`) | Page, fonts, wallpapers and music, served from Cloudflare's CDN with long-lived caching. |
 | **GitHub Action** (`.github/workflows/media.yml`) | Turns uploaded wallpapers and songs into small web files and commits them; the next deploy makes them live. |
 
+### Speed
+- **Repeat visits open instantly:** the service worker shows the copy of your page kept on the device, then the page fetches the latest numbers straight away. Check-ins wait for those numbers, and the kept copy is refreshed after every change and deleted when you sign out.
+- **Database copies near you:** D1 read replication is on (free; Cloudflare keeps a read-only copy in each region). Reads use the nearest copy, and each device keeps a bookmark so it never sees its own changes go backwards. The `x-shoyo-db` header on `/api/state` names the copy that answered, e.g. `WEUR replica`. Sign-in and link pages always read the main copy.
+- **Music starts from the device:** while a song plays, the next visit's random starting piece (about 80 KB) is downloaded and kept, so the next visit starts without waiting for the network.
+
 ### Streak rules
 - Each habit has its own streak. Streaks are always **calculated from check-ins**, never stored, so they cannot be edited.
 - You can check in once a day, for today only (Asia/Kolkata). The day resets at midnight IST, using server time.
