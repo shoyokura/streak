@@ -121,12 +121,15 @@ async function loadState(env) {
       musicMode: set.music_mode || 'random', musicId: set.music_id || '',
     },
   };
+  const where = settings.meta || {};
   const shareList = shares.results.map((x) => ({
     id: x.id, label: x.label, created: x.created_at, expires: x.expires_at,
     status: x.opened_at ? 'opened' : x.cancelled_at ? 'cancelled' : x.expires_at <= now ? 'expired' : 'waiting',
     opened: x.opened_at || null,
   }));
-  return { state, set, shareList, ownerLink: !!set.owner_key_hash };
+  // Which copy of the database answered, e.g. "WEUR replica" (shown in a response header).
+  const db = `${where.served_by_region || 'unknown'} ${where.served_by_primary ? 'primary' : 'replica'}`;
+  return { state, set, shareList, ownerLink: !!set.owner_key_hash, db };
 }
 
 // What each kind of visitor gets to see.
@@ -591,7 +594,7 @@ async function handle(req, env, url, p) {
           const loaded = await loadState(env);
           const level = levelOf(c, loaded.set.session_epoch ?? '0');
           if (!level) return fail(401, 'Sign in first.');
-          return json(viewFor(level, loaded));
+          return json(viewFor(level, loaded), 200, { 'x-shoyo-db': loaded.db });
         }
         if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
         return fail(405, 'Method not allowed');
