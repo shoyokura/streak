@@ -30,6 +30,8 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - **Repeat visits open instantly:** the service worker shows the copy of your page kept on the device, then the page fetches the latest numbers straight away. Check-ins wait for those numbers, and the kept copy is refreshed after every change and deleted when you sign out.
 - **Database copies near you:** D1 read replication is on (free; Cloudflare keeps a read-only copy in each region). Reads use the nearest copy, and each device keeps a bookmark so it never sees its own changes go backwards. The `x-shoyo-db` header on `/api/state` names the copy that answered, e.g. `WEUR replica`. Sign-in and link pages always read the main copy.
 - **Music starts from the device:** while a song plays, the next visit's random starting piece (about 80 KB) is downloaded and kept, so the next visit starts without waiting for the network.
+- **A kept copy can't get stuck:** each kept page belongs to one version of the site, so after an update the device never shows an old page that points at files that are gone. If the page's script or styles still fail to load, the page deletes its kept copy and reloads itself once.
+- **Load timings:** each visit from your own devices sends one small report, about 25 s in or when you leave the page. It holds how long the page, habits, music and video took, plus any file that took over 0.8 s or failed. Reports go only to the Worker's logs, not the database: Cloudflare → shoyo → Observability → Logs, search for `rum`. Guests send nothing.
 
 ### Streak rules
 - Each habit has its own streak. Streaks are always **calculated from check-ins**, never stored, so they cannot be edited.
@@ -53,6 +55,7 @@ SHOYO is private. Who sees what:
   - After 5 wrong tries from one connection (or 40 from anywhere), sign-in pauses for 15 minutes. Devices already signed in keep working.
 - **Guest links:** Settings → 共有 Share → *Create link*, then copy it or tap *Send…*.
   - The link first shows an **Open** button. Only that tap uses the view, so WhatsApp, Telegram and other link previews can't use it up.
+  - A second tap on Open is ignored (the button says "Opening…"). If the same button is tapped again within 15 s, for example after a dropped connection, the guest still gets the page.
   - The guest sees your home page once, read-only: habits, streaks, theme and music, with no ticking and no Settings. Closing or refreshing ends the view; the link then says "already used".
   - Unused links expire after 7 days. You can cancel a link that hasn't been opened. The list shows when each one was opened.
   - Only a SHA-256 hash of each link is stored, so a link is shown once, when you make it.
@@ -97,6 +100,7 @@ SHOYO is private. Who sees what:
   1. Open GitHub → Actions → **media** and look at the newest run.
   2. Remove the item in Settings and upload it again.
   3. If every upload fails with an error about GitHub, the token has probably expired. Make a new fine-grained token (repository `streak`, **Contents** and **Actions** read and write), then replace `GITHUB_TOKEN` in the Worker's Variables and Secrets.
+- **The site is slow or doesn't load on one device:** open Cloudflare → shoyo → Observability → Logs and search for `rum`. Each report shows what that visit waited for: `habits`, `music` and `video` are milliseconds from opening the page, `slow` lists files that took over 0.8 s, and `errors` lists anything that failed. If a device keeps showing an old or blank page, clear that browser's data for the site; the next visit rebuilds it.
 - **Music doesn't start:** browsers block sound until you tap. Tap anywhere once, or tap the 音 pill.
 - **Change or reset the password:** turn the new password into a hash, then paste the output as the new value of `ADMIN_PASSWORD` in Cloudflare → shoyo → Settings → Variables and Secrets (type: Secret):
   ```bash
