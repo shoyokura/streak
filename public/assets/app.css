@@ -370,3 +370,5 @@ input[type=date].in{color-scheme:inherit}
 /* guest view: read-only, no way into settings */
 [data-guest] #navBtn{visibility:hidden}
 [data-guest] .chk{cursor:default}
+/* opened from the kept copy after midnight: yesterday's ticks fade until the latest numbers arrive */
+[data-stale=day] #list,[data-stale=day] .tally{opacity:.45;transition:opacity .3s}

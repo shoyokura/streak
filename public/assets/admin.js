@@ -458,7 +458,7 @@ export function mount(view, A) {
         <button class="btn ghost" id="ol">${st.ownerLink ? 'Make a new owner link' : 'Make your owner link'}</button>
         <p class="hint">${st.ownerLink ? 'Making a new one stops the old link and signs out every other device.' : 'No owner link yet.'}</p>
         <span style="flex:1"></span>
-        <div class="row" style="flex-wrap:wrap"><button class="btn ghost sm" id="so">Sign out other devices</button><form method="post" action="/logout"><button class="btn danger sm" type="submit">Sign out here</button></form></div></div>` : ''}`;
+        <div class="row" style="flex-wrap:wrap"><button class="btn ghost sm" id="so">Sign out other devices</button><form method="post" action="/logout" id="lo"><button class="btn danger sm" type="submit">Sign out here</button></form></div></div>` : ''}`;
     const sl = panel.querySelector('#sl');
     if (sl) {
       paged('shares', sl, links, (x) => `<li class="${x.status === 'waiting' ? 'tap' : ''}" data-s="${x.id}" ${x.status === 'waiting' ? 'tabindex="0"' : ''}>
@@ -486,6 +486,12 @@ export function mount(view, A) {
         linkSheet(r.url, 'Your owner link', 'Open it once on each of your devices. Keep it private: it lets a device see your home page. Shown only now.');
         A.refresh();
       });
+    });
+    panel.querySelector('#lo')?.addEventListener('submit', async (e) => {
+      // Forget the copy of your page kept on this device before signing out.
+      e.preventDefault();
+      try { await caches.delete('shoyo-pages-2'); await caches.delete('shoyo-music-start'); } catch {}
+      e.target.submit();
     });
     panel.querySelector('#so')?.addEventListener('click', (e) => {
       const b = e.target;

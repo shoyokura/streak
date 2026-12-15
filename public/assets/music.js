@@ -13,7 +13,16 @@ function prefs() {
 }
 const save = (p) => { try { localStorage.setItem('shoyo.music', JSON.stringify(p)); } catch {} };
 
+// The next visit's starting piece is chosen in advance and kept on this device,
+// so music starts from local storage instead of waiting on the network.
+const KEEP = 'shoyo-music-start';
+const store = () => ('caches' in window ? caches.open(KEEP).catch(() => null) : Promise.resolve(null));
+async function kept(url) {
+  try { const c = await store(); return c && (await c.match(url)); } catch { return null; }
+}
 async function fetchBuf(url, tries = 3) {
+  const hit = await kept(url);
+  if (hit) return hit.arrayBuffer();
   for (let i = 0; ; i++) {
     try { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return await r.arrayBuffer(); }
     catch (e) { if (i >= tries) throw e; await new Promise((res) => setTimeout(res, 800 * 2 ** i)); }
@@ -22,10 +31,25 @@ async function fetchBuf(url, tries = 3) {
 const manifests = new Map();
 function manifest(t) {
   if (!manifests.has(t.id)) {
-    manifests.set(t.id, fetch(t.base + 'manifest.json').then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    const url = t.base + 'manifest.json';
+    manifests.set(t.id, kept(url).then((hit) => hit || fetch(url)).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .catch((e) => { manifests.delete(t.id); throw e; }));
   }
   return manifests.get(t.id);
+}
+// Pick where the next visit starts, download those few small files (about 80 KB)
+// and keep only them.
+async function prepareNext(lib, p) {
+  try {
+    const c = await store(); if (!c) return;
+    const track = lib.first(p.last); if (!track) return;
+    const man = await manifest(track);
+    const at = Math.floor(Math.random() * man.count);
+    const urls = [track.base + 'manifest.json', track.base + man.init, seg(track, at)];
+    for (const u of urls) { if (!(await c.match(u))) { const r = await fetch(u); if (!r.ok) return; await c.put(u, r); } }
+    for (const req of await c.keys()) if (!urls.includes(new URL(req.url).pathname)) await c.delete(req);
+    p.next = { id: track.id, at }; save(p);
+  } catch { /* next visit simply starts from the network */ }
 }
 const seg = (t, i) => t.base + String(i).padStart(3, '0') + '.m4s';
 
@@ -57,7 +81,7 @@ function library(state) {
   return lib;
 }
 
-function msePlayer(audio, MS, lib, first, hooks) {
+function msePlayer(audio, MS, lib, first, hooks, startAt = null) {
   const ms = new MS();
   if (window.ManagedMediaSource && MS === window.ManagedMediaSource) audio.disableRemotePlayback = true;
   audio.src = URL.createObjectURL(ms);
@@ -66,7 +90,7 @@ function msePlayer(audio, MS, lib, first, hooks) {
   let cur = null, marks = [];
   let firstReady;
   const ready = new Promise((r) => { firstReady = r; });
-  let pending = { track: first, at: null, done: firstReady };
+  let pending = { track: first, at: startAt, done: firstReady };
   const opened = new Promise((resolve) => ms.addEventListener('sourceopen', () => {
     sb = ms.addSourceBuffer(CODEC);
     sb.mode = 'sequence';
@@ -185,7 +209,10 @@ export async function init({ wrap, btn, vol, skip, state }) {
   const p = prefs();
   const lib = library(state);
   if (!lib.tracks.length) { wrap.hidden = true; return; }
-  const first = lib.first(p.last);
+  // Start where the last visit prepared, if that song can still play here.
+  const ready = p.next && lib.byId(p.next.id) && (!lib.pinned() || lib.pinned().id === p.next.id) ? p.next : null;
+  const first = ready ? lib.byId(ready.id) : lib.first(p.last);
+  const startAt = ready ? ready.at : null;
   const audio = new Audio();
   audio.preload = 'auto';
   audio.volume = 0;
@@ -224,7 +251,7 @@ export async function init({ wrap, btn, vol, skip, state }) {
 
   const MS = window.ManagedMediaSource || window.MediaSource;
   let player = null;
-  if (MS && MS.isTypeSupported && MS.isTypeSupported(CODEC)) player = msePlayer(audio, MS, lib, first, hooks);
+  if (MS && MS.isTypeSupported && MS.isTypeSupported(CODEC)) player = msePlayer(audio, MS, lib, first, hooks, startAt);
   else if (audio.canPlayType('application/vnd.apple.mpegurl')) player = hlsPlayer(audio, lib, first, hooks);
   if (!player) { wrap.hidden = true; return; }
 
@@ -242,7 +269,7 @@ export async function init({ wrap, btn, vol, skip, state }) {
   let armed = false;
   async function start() {
     if (p.muted) return ui();
-    try { await player.play(); fadeTo(p.vol); disarm(); }
+    try { await player.play(); fadeTo(p.vol, 700); disarm(); }
     catch { arm(); }
     ui();
   }
@@ -294,4 +321,11 @@ export async function init({ wrap, btn, vol, skip, state }) {
   };
   ui();
   start();
+  // Once the music has been playing a little, get the next visit's start ready.
+  let prepared = false;
+  audio.addEventListener('timeupdate', () => {
+    if (prepared || audio.currentTime < 6) return;
+    prepared = true;
+    (window.requestIdleCallback || setTimeout)(() => prepareNext(lib, p));
+  });
 }

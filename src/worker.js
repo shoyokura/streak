@@ -545,10 +545,36 @@ async function signOutOthers(env, url) {
 }
 
 // ─── router ────────────────────────────────────────────────────────────────
+// D1 read replicas: reads go to the nearest copy of the database (your visits are
+// often served from Europe, the main copy is in Asia). Each device keeps a
+// bookmark of the newest version it has seen, so it never sees its own changes
+// go backwards. Sign-in and link pages read the main copy, so a link made a
+// second ago always works.
+const BM = (url) => (url.protocol === 'https:' ? '__Host-shoyo-bm' : 'shoyo-bm');
+const bookmarkOf = (req, url) => {
+  const c = (req.headers.get('cookie') || '').split(/;\s*/).find((x) => x.startsWith(BM(url) + '='));
+  const v = c && c.slice(BM(url).length + 1);
+  return v && /^[A-Za-z0-9-]{8,200}$/.test(v) ? v : null;
+};
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env0) {
     const url = new URL(req.url);
     const p = url.pathname;
+    if (!p.startsWith('/api/') && !['/', '/admin', '/login', '/logout'].includes(p) && !/^\/(admin|v|o)\//.test(p)) return env0.ASSETS.fetch(req);
+    const primary = /^\/(v|o)\//.test(p) || p === '/login';
+    const session = env0.DB.withSession ? env0.DB.withSession(primary ? 'first-primary' : (bookmarkOf(req, url) || 'first-unconstrained')) : env0.DB;
+    const env = { ...env0, DB: session };
+    const res = await handle(req, env, url, p);
+    const bm = session.getBookmark?.();
+    if (!bm || bm === bookmarkOf(req, url)) return res;
+    const out = new Response(res.body, res);
+    out.headers.append('set-cookie', `${BM(url)}=${bm}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax${url.protocol === 'https:' ? '; Secure' : ''}`);
+    return out;
+  },
+};
+
+async function handle(req, env, url, p) {
     try {
       const home = p === '/', admin = p === '/admin' || p.startsWith('/admin/');
       let m;
@@ -602,5 +628,4 @@ export default {
       console.error(e);
       return fail(500, 'Something went wrong. Nothing was changed.');
     }
-  },
-};
+}

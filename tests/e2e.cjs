@@ -24,8 +24,11 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   const page = await ctx.newPage();
   watch(page, 'desktop');
 
+  // Direct API calls skip the app, so drop the page copy kept by the service worker,
+  // as the app does after a change; the next visit then shows the change.
   const post = (path, body) => page.evaluate(async ([path, body]) => {
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try { await caches.delete('shoyo-pages-2'); } catch {}
     return { status: r.status, body: await r.json().catch(() => ({})) };
   }, [path, body]);
   const state = () => page.evaluate(() => fetch('/api/state').then((r) => r.json()));
@@ -306,6 +309,32 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await shot(page, 'dashboard-light');
   ok('fixed theme applies on every visit (light mode)');
   await post('/api/admin/settings', { themeMode: 'random' });
+
+  // ── instant repeat visits ────────────────────────────────────────────
+  await page.goto(BASE); await page.waitForTimeout(1500);
+  await page.mouse.click(5, 450);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('shoyo.music') || '{}').next, null, { timeout: 30000 });
+  const kept = await page.evaluate(async () => ({ next: JSON.parse(localStorage.getItem('shoyo.music')).next, files: (await (await caches.open('shoyo-music-start')).keys()).map((r) => new URL(r.url).pathname) }));
+  const keptSeg = kept.files.find((f) => f.endsWith('.m4s'));
+  assert.equal(kept.files.length, 3, 'manifest, header and one piece kept: ' + kept.files);
+  assert.equal(keptSeg, `/music/${kept.next.id}/${String(kept.next.at).padStart(3, '0')}.m4s`);
+  const fetched = []; const onReq = (r) => fetched.push(new URL(r.url()).pathname); page.on('request', onReq);
+  const tNav = Date.now();
+  const navRes = await page.reload({ waitUntil: 'commit' });
+  await page.waitForSelector('#list .habit');
+  const tShown = Date.now() - tNav;
+  await page.waitForFunction(() => !('stale' in document.documentElement.dataset), null, { timeout: 10000 });
+  await page.mouse.click(5, 450);
+  await page.waitForFunction(() => window.SHOYO_MUSIC && !window.SHOYO_MUSIC.audio.paused && window.SHOYO_MUSIC.audio.currentTime > 0.1, null, { timeout: 15000 });
+  const tMusic = Date.now() - tNav;
+  page.off('request', onReq);
+  assert.equal(navRes.fromServiceWorker(), true, 'page came from the copy on this device');
+  assert.equal(fetched.includes(keptSeg), false, 'the opening piece of music came from this device');
+  assert.equal(await page.evaluate(() => window.SHOYO_MUSIC.current().id), kept.next.id);
+  ok(`repeat visit opens from this device (${tShown} ms), latest numbers follow; music starts from the kept piece (${tMusic} ms)`);
+  const st5 = await state();
+  assert.equal(await page.evaluate(() => window.SHOYO.state.now > Date.now() - 20000), true);
+  assert.equal(st5.access, 'admin');
 
   // ── sharing: one-time guest links ────────────────────────────────────
   await page.goto(BASE + '/admin'); await page.waitForSelector('.admin .tabs');

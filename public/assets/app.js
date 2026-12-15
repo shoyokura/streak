@@ -9,7 +9,12 @@
   const ADMIN_JS = '/assets/admin.js';
   const MUSIC_JS = '/assets/music.js';
   let S = window.__B || {};
-  let offset = (S.now || Date.now()) - Date.now();
+  // A page opened from the copy kept on this device carries older numbers:
+  // show it at once, fetch the latest straight away, and hold check-ins until then.
+  let stale = !S.now || Math.abs(Date.now() - S.now) > 15000;
+  let offset = stale ? 0 : S.now - Date.now();
+  const dayOver = () => stale && S.nextReset && Date.now() >= S.nextReset;
+  if (stale) root.dataset.stale = dayOver() ? 'day' : '';
   let lastSync = Date.now();
 
   // ── SVG sprite (flame) ────────────────────────────────────────────────
@@ -31,9 +36,30 @@
       body: post ? (opts.raw ? opts.body : JSON.stringify(opts.body)) : undefined,
     });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 401 && S.access !== 'guest') { location.assign(path.startsWith('/api/admin/') ? '/admin' : '/'); }
+    if (r.status === 401 && S.access !== 'guest') {
+      // Signed out (or settings locked again): drop the kept copy, then reload.
+      try { await caches.delete('shoyo-pages-2'); } catch {}
+      location.assign(path.startsWith('/api/admin/') ? '/admin' : '/');
+    }
     if (!r.ok) { const e = new Error(data.error || 'Something went wrong.'); e.status = r.status; throw e; }
+    if (post) keepFresh();
     return data;
+  }
+  // After any change, refresh the copy of the pages kept on this device, so the
+  // next visit opens instantly with the change already in it.
+  let keepT = 0;
+  function keepFresh() {
+    if (!('caches' in window)) return;
+    clearTimeout(keepT);
+    keepT = setTimeout(async () => {
+      try {
+        const c = await caches.open('shoyo-pages-2');
+        for (const key of ['/', '/admin']) {
+          const r = await fetch(key, { credentials: 'same-origin' });
+          if (r.ok && r.headers.get('x-shoyo-cache') === 'app') await c.put(key, r); else await c.delete(key);
+        }
+      } catch { /* the next visit fetches it instead */ }
+    }, 1200);
   }
   const guest = S.access === 'guest';
   if (guest) root.dataset.guest = '';
@@ -42,6 +68,7 @@
     if (guest) return Promise.resolve(); // a guest view is a snapshot: no further requests
     syncing = syncing || api('/api/state').then((s) => {
       S = s; offset = s.now - Date.now(); lastSync = Date.now();
+      if (stale) { stale = false; delete root.dataset.stale; }
       render(); window.SHOYO_MUSIC?.update(s); dispatchEvent(new CustomEvent('shoyo:state'));
     }).catch(() => {}).finally(() => { syncing = null; });
     return syncing;
@@ -179,6 +206,7 @@
     const li = b.closest('.habit'), h = habitOf(li);
     if (!h) return;
     if (guest) { toast('View only'); return; }
+    if (stale) { toast('Syncing…'); refresh(); return; }
     if (h.doneToday) { li.classList.remove('nudge'); void li.offsetWidth; li.classList.add('nudge'); toast('Kept for today · sealed until midnight'); return; }
     if (!h.requiredToday) { toast(h.started ? 'Rest day — nothing to do today.' : `Begins on ${shortDate(h.startDay)}.`); return; }
     e.preventDefault();
@@ -195,7 +223,7 @@
     if (!b || (e.key !== ' ' && e.key !== 'Enter')) return;
     e.preventDefault();
     const li = b.closest('.habit'), h = habitOf(li);
-    if (!h || guest || h.doneToday || !h.requiredToday) return;
+    if (!h || guest || stale || h.doneToday || !h.requiredToday) return;
     complete(h, li);
   });
 
@@ -485,6 +513,9 @@
 
   // ── Boot ──────────────────────────────────────────────────────────────
   route();
+  if (stale && !guest) refresh();
+  // Music first: its opening piece is small and usually already on this device.
+  import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S })).catch(() => {});
   showMedia(window.__W || (S.media || []).find((m) => m.status === 'live'), true);
   addEventListener('load', () => {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
@@ -492,7 +523,6 @@
       // Video waits until the page is fully loaded: the still image is what you see first.
       videoAllowed = !reduce && !saveData;
       if (curMedia) startVideo(layers[cur], curMedia);
-      import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S })).catch(() => {});
     });
     if (!guest && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
