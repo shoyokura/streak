@@ -61,14 +61,14 @@ export const closedPage = () => html({
 // Shows at once that the tap registered, and ignores further taps for a while.
 const ONCE = `onsubmit="if(this.dataset.busy)return false;this.dataset.busy=1;var f=this,b=f.querySelector('button');b.dataset.t=b.textContent;b.textContent=b.dataset.wait;b.setAttribute('aria-busy','true');setTimeout(function(){delete f.dataset.busy;b.textContent=b.dataset.t;b.removeAttribute('aria-busy')},12000)"`;
 
-export const loginPage = ({ error = '', locked = false, status = 200 } = {}) => html({
+export const loginPage = ({ error = '', locked = false, status = 200, next = '' } = {}) => html({
   kanji: '鍵', title: 'Settings are locked.', status,
   text: 'Enter your password. This device stays signed in for 30 days.',
-  body: `<form class="card" method="post" action="/login" ${ONCE}>
+  body: `<form class="card" method="post" action="/login${next ? `?next=${encodeURIComponent(next)}` : ''}" ${ONCE}>
     <input type="password" name="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required ${locked ? 'disabled' : 'autofocus'}>
     ${error ? `<span class="err" role="alert">${esc(error)}</span>` : ''}
     <button type="submit" data-wait="Checking…" ${locked ? 'disabled' : ''}>Unlock</button>
-  </form><a class="ghost" href="/">Back</a>`,
+  </form><a class="ghost" href="${next ? esc(next) : '/'}">Back</a>`,
 });
 
 export const tapPage = (token, label, nonce) => html({

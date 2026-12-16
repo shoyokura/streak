@@ -7,6 +7,9 @@ const STATIC = `shoyo-static-${VERSION}`;
 const PAGES = `shoyo-pages-${VERSION}`;
 const mine = async (res) => res.ok && res.headers.get('x-shoyo-cache') === 'app' && (await res.clone().text()).includes(`data-v="${VERSION}"`);
 const PRECACHE = __PRECACHE__;
+// A page served from the copy kept here is marked, so it always asks for the
+// latest numbers (however recently the copy was saved).
+const kept = async (res) => new Response((await res.text()).replace('<html ', '<html data-kept '), { status: res.status, statusText: res.statusText, headers: res.headers });
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(STATIC).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
@@ -33,7 +36,10 @@ self.addEventListener('fetch', (e) => {
   // for the latest numbers straight away). Sign-in, closed and link pages always
   // come from the network and are never kept.
   if (req.mode === 'navigate') {
-    const key = url.pathname === '/' ? '/' : (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) ? '/admin' : null;
+    // /dsa is the same page as / (it shows another view of the same numbers).
+    // A sign-in that returns somewhere (?next=) always comes from the network.
+    const key = url.searchParams.has('next') ? null : url.pathname === '/' || url.pathname === '/dsa' ? '/'
+      : (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) ? '/admin' : null;
     const net = fetch(req).then(async (res) => {
       if (key) {
         const c = await caches.open(PAGES);
@@ -42,10 +48,11 @@ self.addEventListener('fetch', (e) => {
       }
       return res;
     });
-    if (!key) { e.respondWith(net.catch(() => caches.match('/', { cacheName: PAGES }).then((r) => r || Response.error()))); return; }
+    const offline = () => caches.match('/', { cacheName: PAGES }).then((r) => (r ? kept(r) : Response.error()));
+    if (!key) { e.respondWith(net.catch(offline)); return; }
     e.respondWith(caches.open(PAGES).then((c) => c.match(key)).then((hit) => {
-      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
-      return net.catch(() => caches.match('/', { cacheName: PAGES }).then((r) => r || Response.error()));
+      if (hit) { e.waitUntil(net.catch(() => {})); return kept(hit); }
+      return net.catch(offline);
     }));
     return;
   }

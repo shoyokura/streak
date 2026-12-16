@@ -18,7 +18,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
 (async () => {
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const errors = [];
-  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/401|403|409|400|410|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
+  const watch = (p, tag) => { p.on('pageerror', (e) => errors.push(`${tag}: ${e.message}`)); p.on('console', (m) => m.type() === 'error' && !/401|403|404|409|400|410|415/.test(m.text()) && errors.push(`${tag}: ${m.text()}`)); };
 
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
@@ -207,6 +207,15 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   for (let i = 2; i < total; i++) { await page.click('#shuffle'); await page.waitForTimeout(400); seen.add(await page.evaluate(() => window.SHOYO.current.id)); }
   assert.equal(seen.size, total);
   ok(`shuffle cycles through all ${total} themes without repeats`);
+  // Quick switches: the theme you land on keeps its own video (an earlier switch's clean-up must not remove it).
+  for (const gap of [200, 150, 700, 120]) { await page.click('#shuffle'); await page.waitForTimeout(gap); }
+  await page.waitForTimeout(4000);
+  const landed = await page.evaluate(() => {
+    const on = document.querySelectorAll('.layer.on'), v = on[0] && on[0].querySelector('video'), m = window.SHOYO.current;
+    return { layers: on.length, kind: m.kind, own: !!v && v.src.includes(m.base), playing: !!v && !v.paused };
+  });
+  assert.deepEqual(landed, { layers: 1, kind: 'video', own: true, playing: true });
+  ok('quick theme switches: the theme you land on shows and plays its own video');
 
   await page.goto(BASE + '/admin'); await page.waitForTimeout(1200);
   await page.click('[data-tab=themes]'); await page.waitForSelector('.tcard[data-m]');
@@ -365,8 +374,8 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await gp.waitForSelector('#list .habit');
   assert.equal(gposts.filter((u) => u.includes('/v/')).length, 1, 'a double tap sends one open');
   await gp.waitForTimeout(2500);
-  const gv = await gp.evaluate(() => ({ access: window.SHOYO.state.access, habits: document.querySelectorAll('#list .habit').length, nav: getComputedStyle(document.getElementById('navBtn')).visibility, shares: 'shares' in window.SHOYO.state, video: !!document.querySelector('video'), scroll: document.documentElement.scrollHeight <= innerHeight }));
-  assert.deepEqual(gv, { access: 'guest', habits: gv.habits, nav: 'hidden', shares: false, video: true, scroll: true });
+  const gv = await gp.evaluate(() => ({ access: window.SHOYO.state.access, habits: document.querySelectorAll('#list .habit').length, nav: getComputedStyle(document.getElementById('navBtn')).visibility, shares: 'shares' in window.SHOYO.state, dsa: 'dsa' in window.SHOYO.state, dsaBtn: getComputedStyle(document.getElementById('dsaBtn')).display, video: !!document.querySelector('video'), scroll: document.documentElement.scrollHeight <= innerHeight }));
+  assert.deepEqual(gv, { access: 'guest', habits: gv.habits, nav: 'hidden', shares: false, dsa: false, dsaBtn: 'none', video: true, scroll: true });
   assert.ok(gv.habits > 0);
   await shot(gp, 'guest-view');
   gposts.length = 0;
@@ -376,9 +385,9 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await gp.waitForTimeout(400);
   assert.match(await gp.textContent('#toast'), /View only/);
   assert.deepEqual(gposts, [], 'a guest hold sends nothing');
-  const gApi = await gp.evaluate(() => Promise.all([fetch('/api/state').then((r) => r.status), fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"habitId":1}' }).then((r) => r.status)]));
-  assert.deepEqual(gApi, [401, 401]);
-  ok('guest: double-tap Open → one open, home page, view-only (no check-in, no settings, API refused)');
+  const gApi = await gp.evaluate(() => Promise.all([fetch('/api/state').then((r) => r.status), fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"habitId":1}' }).then((r) => r.status), fetch('/api/dsa/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"sheetId":1}' }).then((r) => r.status)]));
+  assert.deepEqual(gApi, [401, 401, 401]);
+  ok('guest: double-tap Open → one open, home page, view-only (no check-in, no settings, no DSA tracker, API refused)');
   await gp.goto(guestUrl);
   assert.match(await gp.textContent('h1'), /already been used/);
   await gp.goto(BASE);
@@ -407,6 +416,133 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await page.evaluate(() => window.SHOYO.refresh()); await page.waitForTimeout(300);
   assert.match(await page.textContent('#sl'), /Riya[\s\S]*Opened/);
 
+  // ── DSA tracker 修 ────────────────────────────────────────────────────
+  await page.goto(BASE + '/'); await page.waitForSelector('#list .habit');
+  await page.evaluate(() => { window.__samePage = 1; });
+  await page.click('#dsaBtn');
+  await page.waitForSelector('.dsa .dhero');
+  assert.equal(new URL(page.url()).pathname, '/dsa');
+  assert.equal(await page.evaluate(() => window.__samePage), 1, 'opens in place, so music keeps playing');
+  assert.equal(await page.isVisible('.dsa .dempty [data-act=new]'), true);
+  await shot(page, 'dsa-empty');
+  ok('one click on 修 opens the DSA page in place; with no sheets it offers to add one');
+
+  await page.click('.dsa .dempty [data-act=new]');
+  await page.waitForSelector('#nf');
+  await page.click('#nf [data-pre="NeetCode 150"]');
+  await page.check('#nf [name=dl]');
+  const d20 = await page.evaluate(() => new Date(Date.parse(window.SHOYO.state.today) + 20 * 864e5).toISOString().slice(0, 10));
+  await page.fill('#nf [name=date]', d20);
+  await page.click('#nf [type=submit]');
+  await page.waitForSelector('#sheet #go');
+  assert.match(await page.textContent('#sheet'), /cannot be undone/);
+  await shot(page, 'dsa-deadline-confirm');
+  await page.click('#sheet #go');
+  await page.waitForFunction(() => window.SHOYO.state.dsa.sheets.length === 1);
+  const nc = (await state()).dsa.sheets[0];
+  assert.deepEqual([nc.name, nc.total, new Date(nc.deadlineAt + 19800000).toISOString().slice(0, 16)], ['NeetCode 150', 150, `${d20}T23:59`]);
+  ok('new sheet with a deadline: preset, date in IST, a permanent-warning step, saved');
+
+  assert.equal((await post(`/api/admin/dsa/sheets/${nc.id}/deadline`, { deadlineAt: Date.now() + 90 * 864e5, confirm: 'PERMANENT' })).status, 409);
+  assert.equal((await post(`/api/admin/dsa/sheets/${nc.id}/total`, { total: 100 })).status, 400);
+  assert.equal((await post(`/api/admin/dsa/sheets/${nc.id}/delete`, {})).status, 409);
+  assert.equal((await post('/api/admin/dsa/sheets', { name: 'Past', total: 5, deadlineAt: Date.now() - 1000, confirm: 'PERMANENT' })).status, 400);
+  assert.equal((await post('/api/admin/dsa/sheets', { name: 'Unconfirmed', total: 5, deadlineAt: Date.now() + 864e5 })).status, 400);
+  ok('a deadline can never be changed or removed; totals only go up; past or unconfirmed deadlines refused');
+
+  const oops = await post('/api/admin/dsa/sheets', { name: 'Oops', total: 10 });
+  await page.evaluate(() => window.SHOYO.refresh());
+  await page.click('[data-tab=sheets]');
+  await page.click(`li[data-act=open][data-id="${oops.body.id}"]`);
+  await page.click('[data-act=del]'); await page.click('[data-act=del]');
+  await page.waitForFunction((id) => !window.SHOYO.state.dsa.sheets.some((s) => s.id === id), oops.body.id);
+  await page.click(`li[data-act=open][data-id="${nc.id}"]`);
+  assert.match(await page.textContent('#sd'), /Locked/);
+  assert.equal(await page.$('#sd [data-act=del]'), null);
+  await shot(page, 'dsa-sheet');
+  ok('a sheet with no deadline and nothing logged can be deleted; a locked one offers no delete');
+
+  const solve = await post('/api/admin/habits', { name: 'Solve', icon: '🧠', startDay: (await state()).today, weekdays: 127, confirm: 'PERMANENT' });
+  await page.evaluate(() => window.SHOYO.refresh());
+  await page.click('[data-tab=today]');
+  await page.click('[data-act=target]');
+  await page.fill('#tf [name=target]', '3');
+  await page.selectOption('#tf [name=habit]', String(solve.body.id));
+  await page.click('#tf [type=submit]');
+  await page.waitForFunction(() => window.SHOYO.state.dsa.target === 3);
+  await page.click('[data-act=step][data-d="1"]');
+  await page.click('[data-act=log]');
+  assert.equal(await page.textContent('.dnum b'), '2'); // counted at once
+  await page.waitForFunction(() => window.SHOYO.state.dsa.log.some((x) => x.id > 0 && x.n === 2));
+  await page.click('[data-act=details]'); await page.waitForSelector('#qf');
+  await page.fill('#qf [name=link]', 'https://leetcode.com/problems/two-sum/');
+  assert.deepEqual([await page.inputValue('#qf [name=title]'), await page.inputValue('#qf [name=site]')], ['Two Sum', 'LeetCode']);
+  await page.fill('#qf [name=topic]', 'Hashing'); await page.click('#qf [data-lv=easy]'); await page.fill('#qf [name=minutes]', '12');
+  await page.click('#qf [type=submit]');
+  await page.waitForFunction(() => (window.SHOYO.state.habits.find((h) => h.name === 'Solve') || {}).doneToday === true, null, { timeout: 8000 });
+  assert.match(await page.textContent('#toast'), /Solve is kept for today/);
+  await page.waitForTimeout(1500);
+  const sd5 = await state();
+  const two = sd5.dsa.log.find((x) => x.title === 'Two Sum');
+  assert.deepEqual([sd5.dsa.days[sd5.today], two.topic, two.level, two.site, two.minutes, two.link], [3, 'Hashing', 'easy', 'LeetCode', 12, 'https://leetcode.com/problems/two-sum/']);
+  assert.equal(sd5.habits.find((h) => h.name === 'Solve').doneToday, true);
+  assert.equal(sd5.dsa.sheets.find((s) => s.id === nc.id).solved, 3);
+  await shot(page, 'dsa-today');
+  ok('log +2, then a question with details (a pasted link fills name and platform); the target ticks the linked habit');
+
+  await page.click(`[data-act=undo][data-id="${two.id}"]`);
+  assert.equal(await page.textContent('.dnum b'), '2');
+  await page.waitForTimeout(1200);
+  const sd6 = await state();
+  assert.deepEqual([sd6.dsa.days[sd6.today], sd6.dsa.log.some((x) => x.id === two.id), sd6.dsa.sheets.find((s) => s.id === nc.id).solved], [2, false, 2]);
+  assert.equal((await post('/api/dsa/undo', { id: two.id })).status, 404);
+  ok('undo within 2 minutes removes a log everywhere; undoing it again is refused');
+
+  const badLogs = [];
+  for (const b of [{ sheetId: nc.id, n: 51 }, { sheetId: 99999 }, { sheetId: nc.id, link: 'javascript:alert(1)' }, { sheetId: nc.id, level: 'insane' }, { sheetId: nc.id, minutes: 9999 }]) badLogs.push((await post('/api/dsa/log', b)).status);
+  assert.deepEqual(badLogs, [400, 404, 400, 400, 400]);
+  assert.equal(await page.evaluate(() => fetch('/api/dsa/report?from=2026-01-01&to=2026-06-30').then((r) => r.status)), 400);
+  ok('bad logs refused (too many, unknown sheet, unsafe link, unknown difficulty, minutes); reports capped at 62 days');
+
+  await page.click('[data-tab=reports]'); await page.waitForSelector('.chart svg');
+  const rp = await page.evaluate(() => ({ bars: document.querySelectorAll('.chart .mk').length, target: !!document.querySelector('.chart .tl'), solved: document.querySelector('.tiles b').textContent, table: document.querySelectorAll('table.sr tr').length > 1 }));
+  assert.deepEqual(rp, { bars: 1, target: true, solved: '2', table: true });
+  await page.hover('.chart .hit[data-i="' + (await page.evaluate(() => (new Date(Date.parse(window.SHOYO.state.today)).getUTCDay() + 6) % 7)) + '"]');
+  assert.match(await page.textContent('.chart .tip'), /2 solved/);
+  await shot(page, 'dsa-reports-week');
+  await page.click('[data-act=kind][data-k=month]'); await page.waitForSelector('.heat .td');
+  assert.match(await page.getAttribute('.heat .td', 'class'), /l4/);
+  await shot(page, 'dsa-reports-month');
+  ok('reports: this week as bars with the target line and tooltips, this month as a heatmap');
+
+  // ── a page opened with older numbers: a hold works before the latest arrive ──
+  await post('/api/admin/habits', { name: 'Early', icon: '🌅', startDay: (await state()).today, weekdays: 127, confirm: 'PERMANENT' });
+  const sctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', storageState: await ctx.storageState() });
+  const sp = await sctx.newPage(); watch(sp, 'stale');
+  let stateCalls = 0;
+  await sp.route('**/api/state', async (r) => { stateCalls++; await new Promise((x) => setTimeout(x, 2500)); r.continue().catch(() => {}); });
+  await sp.route(BASE + '/', async (r) => { // as if from the copy kept on the device, 20 s old
+    const res = await r.fetch();
+    r.fulfill({ response: res, body: (await res.text()).replace(/"now":(\d+)/, (_, n) => `"now":${+n - 20000}`) });
+  });
+  await sp.goto(BASE + '/');
+  await sp.waitForSelector('#list .habit');
+  assert.equal(await sp.evaluate(() => 'stale' in document.documentElement.dataset), true);
+  for (let i = 0; i < 4 && !(await sp.isVisible('.habit:has-text("Early") .chk')); i++) { await sp.keyboard.press('ArrowRight'); await sp.waitForTimeout(500); }
+  const eb = await sp.locator('.habit:has-text("Early") .chk').boundingBox();
+  await sp.mouse.move(eb.x + eb.width / 2, eb.y + eb.height / 2); await sp.mouse.down(); await sp.waitForTimeout(800); await sp.mouse.up();
+  assert.doesNotMatch(await sp.textContent('#toast'), /Syncing/);
+  assert.equal(await sp.locator('.habit:has-text("Early")').getAttribute('class').then((c) => c.includes('done')), true);
+  await sp.waitForFunction(() => !('stale' in document.documentElement.dataset), null, { timeout: 10000 });
+  await sp.waitForTimeout(2500);
+  assert.equal(await sp.locator('.habit:has-text("Early")').getAttribute('class').then((c) => c.includes('done')), true);
+  assert.equal((await state()).habits.find((h) => h.name === 'Early').doneToday, true);
+  assert.ok(stateCalls <= 2, `state fetched ${stateCalls} times`);
+  await sctx.close();
+  ok('a page opened with older numbers: a hold works before the latest arrive and stays done after');
+  await page.goto(BASE + '/admin'); await page.waitForSelector('.admin .tabs');
+  await page.click('[data-tab=share]'); await page.waitForSelector('#ol');
+
   // ── owner link ───────────────────────────────────────────────────────
   await page.click('#ol');
   await page.waitForSelector('#lnk');
@@ -419,11 +555,24 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await op.goto(ownerUrl);
   await op.waitForSelector('#list .habit');
   assert.equal(await op.evaluate(() => window.SHOYO.state.access), 'owner');
+  await op.click('#dsaBtn'); await op.waitForSelector('.dsa .dhero');
+  await op.click('[data-act=log]');
+  await op.waitForFunction(() => window.SHOYO.state.dsa.log.some((x) => x.id > 0 && x.n === 1));
+  await op.click('[data-tab=sheets]'); await op.click('[data-act=new]');
+  await op.waitForSelector('#sheet a[href="/admin?next=/dsa"]');
+  ok('owner device: logs questions; adding a sheet asks for the Settings password');
+  await op.keyboard.press('Escape'); await op.waitForTimeout(500);
+  await op.click('.dsa .back'); await op.waitForSelector('#dash:not([hidden]) .habit');
   await op.click('#navBtn');
   await op.waitForSelector('input[name=password]');
   await op.fill('input[name=password]', PASSWORD); await op.click('button[type=submit]');
   await op.waitForSelector('.admin .tabs');
   ok('owner link signs in a new device; its settings still ask for the password');
+  const toDsa = await fetch(BASE + '/login?next=/dsa', { method: 'POST', redirect: 'manual', headers: { origin: BASE, 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(PASSWORD) });
+  const toEvil = await fetch(BASE + '/login?next=https://example.com/', { method: 'POST', redirect: 'manual', headers: { origin: BASE, 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(PASSWORD) });
+  assert.deepEqual([new URL(toDsa.headers.get('location'), BASE).pathname, new URL(toEvil.headers.get('location'), BASE).href], ['/dsa', BASE + '/admin']);
+  assert.match(await (await fetch(BASE + '/admin?next=/dsa')).text(), /action="\/login\?next=%2Fdsa"/);
+  ok('the password page returns to the DSA page when asked to, and never to another site');
   await page.click('[data-tab=share]');
   await page.click('#so'); await page.click('#so'); await page.waitForTimeout(800);
   await op.goto(BASE);
@@ -476,9 +625,19 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
       }
       if (t === 'music' || t === 'share') await shot(mp, `mobile-${name}-${t}`);
     }
+    await mp.goto(BASE + '/dsa'); await mp.waitForSelector('.dsa .dhero');
+    assert.equal(await mp.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+    for (const t of ['today', 'sheets', 'reports']) {
+      await mp.tap(`[data-tab=${t}]`); await mp.waitForTimeout(700);
+      for (const sideIdx of [0, 1]) {
+        if (await mp.$(`[data-side="${sideIdx}"]`)) { await mp.tap(`[data-side="${sideIdx}"]`); await mp.waitForTimeout(400); }
+        assert.deepEqual(await clipped(), [], `${name} DSA ${t} column ${sideIdx}: controls cut off`);
+      }
+      await shot(mp, `mobile-${name}-dsa-${t}`);
+    }
     await mctx.close();
   }
-  ok('mobile (390×844 and 360×640): dashboard, modal and every admin tab fit, nothing cut off');
+  ok('mobile (390×844 and 360×640): dashboard, modal, every admin tab and the DSA page fit, nothing cut off');
 
   assert.deepEqual(errors, []);
   ok('no JavaScript errors');

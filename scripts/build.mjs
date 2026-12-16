@@ -1,7 +1,7 @@
 // Build: copy public/ → dist/, give JS/CSS content-hashed names so they can be
 // cached forever, and write cache headers. No bundler, no dependencies.
 import { createHash } from 'node:crypto';
-import { cpSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync } from 'node:fs';
+import { cpSync, copyFileSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync } from 'node:fs';
 
 const DIST = 'dist';
 rmSync(DIST, { recursive: true, force: true });
@@ -12,8 +12,16 @@ const map = {};
 const read = (p) => readFileSync(`${DIST}${p}`, 'utf8');
 const replaceAll = (s) => Object.entries(map).reduce((acc, [a, b]) => acc.split(a).join(b), s);
 
+// Fonts get content-hashed copies, so a font with new characters reaches every
+// device at once (the plain names stay for the sign-in pages).
+for (const f of readdirSync(`${DIST}/fonts`)) {
+  const to = `/fonts/${f.replace(/\.woff2$/, '')}.${hash(readFileSync(`${DIST}/fonts/${f}`))}.woff2`;
+  copyFileSync(`${DIST}/fonts/${f}`, `${DIST}${to}`);
+  map[`/fonts/${f}`] = to;
+}
+
 // Leaf modules first, then the files that reference them.
-for (const name of ['music.js', 'admin.js', 'app.css', 'app.js']) {
+for (const name of ['music.js', 'dsacalc.js', 'dsa.js', 'admin.js', 'app.css', 'app.js']) {
   const from = `/assets/${name}`;
   const src = replaceAll(read(from));
   const [base, ext] = name.split('.');
@@ -23,9 +31,8 @@ for (const name of ['music.js', 'admin.js', 'app.css', 'app.js']) {
   map[from] = to;
 }
 
-const fonts = readdirSync(`${DIST}/fonts`).map((f) => `/fonts/${f}`);
-const precache = [...Object.values(map), ...fonts, '/manifest.webmanifest', '/icons/icon-192.png'];
-const version = hash(JSON.stringify(map) + fonts.join());
+const precache = [...Object.values(map), '/manifest.webmanifest', '/icons/icon-192.png'];
+const version = hash(JSON.stringify(map));
 
 writeFileSync(`${DIST}/index.html`, replaceAll(read('/index.html')).replace('__VERSION__', version));
 writeFileSync(`${DIST}/sw.js`, read('/sw.js')

@@ -13,6 +13,7 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
   - 主題 wallpapers and themes
   - 音楽 songs
   - 共有 guest links, your owner link and signing devices out
+- **DSA tracker** (修, top right): log the questions you solve, see weekly and monthly reports, and race each sheet's deadline. See [DSA tracker](#dsa-tracker-修) below.
 - **Music:** the 音 pill at the top left plays and pauses; hover it on a computer for volume. ⏭ appears when you have two or more songs.
 - **⤮** at the bottom right shows another theme. The bottom centre counts down to midnight IST.
 - **Install it like an app:** on iPhone, use Share → Add to Home Screen; on Android, use Chrome's menu → Install app.
@@ -27,7 +28,8 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 | **GitHub Action** (`.github/workflows/media.yml`) | Turns uploaded wallpapers and songs into small web files and commits them; the next deploy makes them live. |
 
 ### Speed
-- **Repeat visits open instantly:** the service worker shows the copy of your page kept on the device, then the page fetches the latest numbers straight away. Check-ins wait for those numbers, and the kept copy is refreshed after every change and deleted when you sign out.
+- **Repeat visits open instantly:** the service worker shows the copy of your page kept on the device and marks it, so the page always fetches the latest numbers straight away. A hold still works before they arrive (the server decides the day); only a copy from before midnight waits. The kept copy is refreshed after every change and deleted when you sign out.
+- **Loaded only when needed:** Settings and the DSA tracker are separate scripts, fetched when you first open them.
 - **Database copies near you:** D1 read replication is on (free; Cloudflare keeps a read-only copy in each region). Reads use the nearest copy, and each device keeps a bookmark so it never sees its own changes go backwards. The `x-shoyo-db` header on `/api/state` names the copy that answered, e.g. `WEUR replica`. Sign-in and link pages always read the main copy.
 - **Music starts from the device:** while a song plays, the next visit's random starting piece (about 80 KB) is downloaded and kept, so the next visit starts without waiting for the network.
 - **A kept copy can't get stuck:** each kept page belongs to one version of the site, so after an update the device never shows an old page that points at files that are gone. If the page's script or styles still fail to load, the page deletes its kept copy and reloads itself once.
@@ -39,6 +41,23 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - Missing a required day resets that habit's streak to 0. Rest days don't count against you.
 - The check-in table's primary key `(habit, day)` makes a duplicate impossible, even when two devices tap at the same moment.
 - Each reward level unlocks once, ever, with a celebration. New levels must need more days than the current streak.
+
+### DSA tracker 修
+One click on 修 (top right) opens it in place, so the music keeps playing. It has three tabs:
+- **今日 Today:** a ring of what you've solved today against your daily target, your solving streak and this week's and month's totals.
+  - **Log N questions:** pick the sheet, set the count with − and +, then tap the button.
+  - **Log a question with details…:** paste a link (LeetCode, GFG, Codeforces, CodeChef or HackerRank fill in the name and platform), then add the topic, difficulty and minutes if you like.
+  - **Today's log:** each log can be undone for 2 minutes, then it locks for good. Only today can be logged; there is no back-dating and no editing.
+  - **Daily target:** tap *Set a daily target* (or *Change*) to set it, optionally linked to one of your habits. Reaching the target ticks that habit for today, a normal permanent check-in. With no target, the first question ticks it.
+- **表 Sheets:** each sheet is a list you're working through (presets for Blind 75, NeetCode 150, Striver SDE and Striver A2Z, or your own).
+  - It shows progress, your pace over the last 7 days, the questions per day needed to make the deadline, the projected finish and a status: ✓ on track, ! behind, ✕ deadline passed, 完 finished early or late.
+  - **Deadline:** set once, in IST, after a warning step. It can never be changed, moved or removed, and a sheet with a deadline can't be deleted.
+  - Names are fixed and totals can only go up. A sheet with no deadline and nothing logged can be deleted.
+- **報 Reports:** week (bars with the target line) or month (calendar heatmap), with ‹ › to go back up to a year.
+  - Totals, daily average, best day and active days, compared with the previous week or month.
+  - A breakdown by difficulty, topic and sheet, and the minutes logged.
+
+Logging needs only a signed-in device (your owner link). Adding sheets, deadlines, totals and the target need the Settings password; the page asks for it and returns to 修 afterwards. Guests never see the tracker. As with habits, the rules live in the database itself (`migrations/0007_dsa.sql`), so not even a direct API call can back-date a log, edit one, change a deadline or shrink a total.
 
 ### Access
 SHOYO is private. Who sees what:
@@ -74,7 +93,7 @@ SHOYO is private. Who sees what:
 - **Fixed:** the same theme on every visit.
 - **Built in (14):** 夜 Midnight Skyline, 陽 Sun God, 紅 Crimson Strike, 梅 Silent Bloom, 無 Hollow Eyes, 秋 Autumn Wind, 影 Scarlet Veil, 煙 Midnight Smoke, 雅 Dark Elegance, 笑 Pastel Smile, 冬 Winter Smile, 呪 Cursed Bond, 蒼 Blue Gaze, 星 Galaxy Within.
   - They are seeded by `migrations/0002_builtin_themes.sql` and `migrations/0004_more_themes.sql`, both written by `scripts/seed-themes.mjs`.
-  - A new kanji in a theme or label must also be added to the font subsets in `public/fonts/*-jp.woff2`.
+  - A new kanji in a theme or label must also be added to the Japanese font subsets `public/fonts/yuji-jp.woff2` (Yuji Syuku) and `shippori-jp.woff2` (Shippori Mincho 500). Download each again from Google Fonts' `css2?family=…&text=<every kanji the site uses>` URL. The build gives fonts content-hashed names, so every device gets the new file at once.
 
 ### Music (Settings → 音楽)
 - Drop songs (MP3, M4A, AAC, WAV, OGG, Opus or FLAC). Each one is re-encoded to AAC at 64 kbps and cut into 10-second pieces in `public/music/<id>/`. The end of the song is crossfaded into its start, so it loops without a seam.
@@ -142,7 +161,7 @@ npm install
 npm run dev
 ```
 
-Run the unit tests (streak logic):
+Run the unit tests (streak logic and the DSA tracker's maths):
 ```bash
 npm test
 ```
@@ -156,6 +175,11 @@ npm run dev
 ```
 ```bash
 BASE=http://localhost:8787 node tests/e2e.cjs
+```
+
+The end-to-end test expects an empty local database. Before each run, delete `.wrangler/state` (or start `wrangler dev` with a fresh `--persist-to` folder), then apply the migrations:
+```bash
+npx wrangler d1 migrations apply shoyo --local
 ```
 
 Local secrets go in `.dev.vars`, which is git-ignored. The end-to-end test signs in with `TEST_PASSWORD` (default `test-pass-123`), so put the hash of that password in `.dev.vars` as `ADMIN_PASSWORD`, along with any random `SESSION_SECRET`.

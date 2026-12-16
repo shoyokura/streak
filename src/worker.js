@@ -2,7 +2,7 @@
 // media pipeline. Static files (JS/CSS/fonts/wallpapers/music) are served by
 // Workers Static Assets before this code ever runs.
 import {
-  dayNum, dayStr, parseDay, nextResetMs, isRequired, computeStreak, history, newlyReached,
+  dayNum, dayStr, parseDay, nextResetMs, isRequired, computeStreak, history, newlyReached, weekdayIdx, DAY_MS,
 } from './streak.js';
 import {
   readCookie, makeCookie, clearCookie, levelOf, epochOf, checkPassword, lockedOut, recordFailure,
@@ -70,7 +70,10 @@ async function promoteBuilt(env, rows, table) {
 async function loadState(env) {
   const now = Date.now();
   const today = dayNum(now);
-  const [habits, checkins, milestones, unlocks, media, tracks, settings, shares] = await env.DB.batch([
+  // DSA: days back for the heatmap, the last 7 days for pace, and this week + month for reports.
+  const todayS = dayStr(today), monthFrom = parseDay(todayS.slice(0, 8) + '01');
+  const periodFrom = dayStr(Math.min(monthFrom, today - weekdayIdx(today)));
+  const [habits, checkins, milestones, unlocks, media, tracks, settings, shares, dSheets, dDays, dWeek, dLog, dRows] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM habits ORDER BY id'),
     env.DB.prepare('SELECT habit_id, day FROM checkins'),
     env.DB.prepare('SELECT id, habit_id, days, reward FROM milestones ORDER BY habit_id, days'),
@@ -79,6 +82,11 @@ async function loadState(env) {
     env.DB.prepare("SELECT id, title, status, meta, error, created_at FROM tracks WHERE status <> 'removed' ORDER BY created_at, id"),
     env.DB.prepare('SELECT key, value FROM settings'),
     env.DB.prepare('SELECT id, label, created_at, expires_at, opened_at, cancelled_at FROM shares ORDER BY created_at DESC LIMIT 60'),
+    env.DB.prepare('SELECT * FROM dsa_sheets ORDER BY id'),
+    env.DB.prepare('SELECT day, n FROM dsa_days WHERE day >= ? AND n > 0').bind(dayStr(today - 400)),
+    env.DB.prepare('SELECT sheet_id, SUM(n) AS n FROM dsa_solves WHERE day >= ? GROUP BY sheet_id').bind(dayStr(today - 6)),
+    env.DB.prepare('SELECT id, sheet_id, n, title, link, topic, level, site, minutes, at FROM dsa_solves WHERE day = ? ORDER BY id DESC LIMIT 100').bind(todayS),
+    env.DB.prepare('SELECT day, sheet_id, topic, level, SUM(n) AS n, SUM(minutes) AS m FROM dsa_solves WHERE day >= ? GROUP BY day, sheet_id, topic, level').bind(periodFrom),
   ]);
   const byHabit = new Map();
   for (const c of checkins.results) {
@@ -120,6 +128,7 @@ async function loadState(env) {
       themeMode: set.theme_mode || 'random', themeId: set.theme_id || '',
       musicMode: set.music_mode || 'random', musicId: set.music_id || '',
     },
+    dsa: dsaView(set, dSheets.results, dDays.results, dWeek.results, dLog.results, dRows.results, periodFrom),
   };
   const where = settings.meta || {};
   const shareList = shares.results.map((x) => ({
@@ -132,11 +141,30 @@ async function loadState(env) {
   return { state, set, shareList, ownerLink: !!set.owner_key_hash, db };
 }
 
+// The DSA tracker's part of the page state (rows: [day, sheet, topic, level, solved, minutes]).
+const solveOut = (r) => ({ id: r.id, sheetId: r.sheet_id, n: r.n, title: r.title, link: r.link, topic: r.topic, level: r.level, site: r.site, minutes: r.minutes, at: r.at });
+function dsaView(set, sheets, days, week, log, rows, from) {
+  const wk = new Map(week.map((w) => [w.sheet_id, w.n]));
+  return {
+    target: Math.max(0, Number(set.dsa_target) || 0),
+    habitId: set.dsa_habit ? Number(set.dsa_habit) : null,
+    sheets: sheets.map((x) => ({
+      id: x.id, name: x.name, total: x.total, solved: x.solved, createdAt: x.created_at,
+      deadlineAt: x.deadline_at, doneAt: x.done_at, week: wk.get(x.id) || 0,
+    })),
+    days: Object.fromEntries(days.map((d) => [d.day, d.n])),
+    log: log.map(solveOut),
+    rows: rows.map((r) => [r.day, r.sheet_id, r.topic, r.level, r.n, r.m || 0]),
+    from,
+  };
+}
+
 // What each kind of visitor gets to see.
 function viewFor(level, loaded) {
   const s = { ...loaded.state, access: level };
   if (level === 'admin') return { ...s, shares: loaded.shareList, ownerLink: loaded.ownerLink };
   if (level === 'guest') {
+    delete s.dsa; // the DSA tracker is yours alone
     s.media = s.media.filter((m) => m.status === 'live').map(({ error, ...m }) => m);
     s.tracks = s.tracks.filter((t) => t.status === 'live').map(({ error, ...t }) => t);
   }
@@ -161,9 +189,15 @@ async function checkin(req, env, allowed) {
   allowed.catch(() => {}); // handled below; this only stops an "unhandled rejection" warning
   let habitId;
   try { ({ habitId } = await body(req)); } catch (e) { await allowed; throw e; } // strangers get 401 first
-  const now = Date.now(), today = dayNum(now), todayStr = dayStr(today);
   // The access check and the habit lookup run together; nothing is written until both pass.
   const [, h] = await Promise.all([allowed, env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(habitId)).first()]);
+  return json(await tick(env, h));
+}
+
+// Records today's check-in for habit row `h` (also used when solving DSA
+// questions ticks the linked habit) and returns its fresh streak.
+async function tick(env, h) {
+  const now = Date.now(), today = dayNum(now), todayStr = dayStr(today);
   if (!h) throw new HttpError(404, 'No such habit');
   if (today < parseDay(h.start_day)) throw new HttpError(409, `This habit starts on ${h.start_day}.`);
   if (!isRequired(h.weekdays, today)) throw new HttpError(409, 'Today is a rest day for this habit.');
@@ -196,7 +230,7 @@ async function checkin(req, env, allowed) {
     ).bind(m.id, h.id, todayStr, st.current, nowIso()).run();
     if (r.meta.changes === 1) unlocked.push({ ...m, level: ms.results.findIndex((x) => x.id === m.id) + 1 });
   }
-  return json({ ok: true, fresh, habitId: h.id, streak: st, unlocked });
+  return { ok: true, fresh, habitId: h.id, streak: st, unlocked };
 }
 
 function parseMilestones(list, floor = 0) {
@@ -429,6 +463,155 @@ async function mediaHook(req, env) {
   return json({ ok: true });
 }
 
+// ─── DSA tracker ───────────────────────────────────────────────────────────
+// Logging is for your signed-in devices; sheets, deadlines and settings need the
+// Settings password. The database enforces the rules too (migrations/0007_dsa.sql).
+const LEVELS = new Set(['', 'easy', 'medium', 'hard']);
+const UNDO_MS = 120000;
+const dsaSheet = (env, id) => env.DB.prepare('SELECT * FROM dsa_sheets WHERE id = ?').bind(id).first();
+
+async function dsaLog(req, env, allowed) {
+  allowed.catch(() => {});
+  let b;
+  try { b = await body(req); } catch (e) { await allowed; throw e; }
+  await allowed;
+  const sheetId = Number(b.sheetId) | 0;
+  const title = clean(b.title, 120), topic = clean(b.topic, 30), site = clean(b.site, 30), link = clean(b.link, 300);
+  if (link && !/^https?:\/\/\S+$/i.test(link)) throw new HttpError(400, 'The link must start with https://');
+  const level = String(b.level ?? '');
+  if (!LEVELS.has(level)) throw new HttpError(400, 'Difficulty must be easy, medium or hard.');
+  const n = title || link ? 1 : Math.floor(Number(b.n ?? 1)); // a named question is one question
+  if (!(n >= 1 && n <= 50)) throw new HttpError(400, 'Log 1–50 questions at a time.');
+  const minutes = b.minutes == null || b.minutes === '' ? null : Math.round(Number(b.minutes));
+  if (minutes !== null && !(minutes >= 1 && minutes <= 600)) throw new HttpError(400, 'Minutes must be 1–600.');
+  const now = Date.now(), day = dayStr(dayNum(now));
+  let res;
+  try {
+    // One round trip: the insert, then what the page needs to show for it.
+    res = await env.DB.batch([
+      env.DB.prepare('INSERT INTO dsa_solves (sheet_id, day, at, n, title, link, topic, level, site, minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
+        .bind(sheetId, day, now, n, title, link, topic, level, site, minutes),
+      env.DB.prepare('SELECT id, solved, total, done_at FROM dsa_sheets WHERE id = ?').bind(sheetId),
+      env.DB.prepare('SELECT n FROM dsa_days WHERE day = ?').bind(day),
+      env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('dsa_target', 'dsa_habit')"),
+      env.DB.prepare("SELECT COUNT(*) AS c FROM checkins WHERE day = ? AND habit_id = (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'dsa_habit')").bind(day),
+    ]);
+  } catch (e) {
+    if (!(await dsaSheet(env, sheetId))) throw new HttpError(404, 'No such sheet.');
+    throw new HttpError(409, String(e.message || e).includes('today') ? 'The day just changed. Refreshing…' : 'Could not log that.');
+  }
+  const id = res[0].results[0].id, sh = res[1].results[0], today = res[2].results[0]?.n || 0;
+  const set = Object.fromEntries(res[3].results.map((x) => [x.key, x.value]));
+  const target = Math.max(1, Number(set.dsa_target) || 0);
+  // Solving ticks the linked habit once today's target is reached (a tick is permanent).
+  let habit = null;
+  if (set.dsa_habit && today >= target && !res[4].results[0].c) {
+    const h = await env.DB.prepare('SELECT * FROM habits WHERE id = ?').bind(Number(set.dsa_habit)).first();
+    habit = await tick(env, h).catch(() => null); // a rest day or a habit not yet started: no tick
+  }
+  return json({
+    ok: true, id, at: now, today,
+    sheet: { id: sh.id, solved: sh.solved, total: sh.total, doneAt: sh.done_at },
+    finished: sh.done_at === now, // this log completed the sheet
+    habit,
+  }, 201);
+}
+
+async function dsaUndo(req, env, allowed) {
+  allowed.catch(() => {});
+  let b;
+  try { b = await body(req); } catch (e) { await allowed; throw e; }
+  await allowed;
+  let r;
+  try {
+    r = await env.DB.prepare('DELETE FROM dsa_solves WHERE id = ?').bind(Number(b.id) | 0).run();
+  } catch (e) {
+    if (String(e.message || e).includes('2 minutes')) throw new HttpError(409, 'Too late to undo: a log locks after 2 minutes.');
+    throw e;
+  }
+  if (!r.meta.changes) throw new HttpError(404, 'That log is already gone.');
+  return json({ ok: true });
+}
+
+// Breakdowns for an older week or month (this week and month come with the page).
+async function dsaReport(env, url) {
+  const from = parseDay(url.searchParams.get('from') || ''), to = parseDay(url.searchParams.get('to') || '');
+  if (Number.isNaN(from) || Number.isNaN(to) || to < from || to - from > 62) throw new HttpError(400, 'Ask for up to 62 days.');
+  const rows = await env.DB.prepare('SELECT day, sheet_id, topic, level, SUM(n) AS n, SUM(minutes) AS m FROM dsa_solves WHERE day BETWEEN ? AND ? GROUP BY day, sheet_id, topic, level')
+    .bind(dayStr(from), dayStr(to)).all();
+  return json({ rows: rows.results.map((x) => [x.day, x.sheet_id, x.topic, x.level, x.n, x.m || 0]) });
+}
+
+function dsaDeadline(v) {
+  const t = Math.floor(Number(v)), now = Date.now();
+  if (!Number.isFinite(t) || t <= now + 60000) throw new HttpError(400, 'Pick a deadline in the future.');
+  if (t > now + 3 * 365 * DAY_MS) throw new HttpError(400, 'Pick a deadline within 3 years.');
+  return t;
+}
+async function dsaCreateSheet(req, env) {
+  const b = await body(req);
+  const name = clean(b.name, 40), total = Math.floor(Number(b.total));
+  if (!name) throw new HttpError(400, 'Give the sheet a name.');
+  if (!(total >= 1 && total <= 5000)) throw new HttpError(400, 'A sheet has 1–5000 questions.');
+  let deadline = null;
+  if (b.deadlineAt != null && b.deadlineAt !== '') {
+    if (b.confirm !== 'PERMANENT') throw new HttpError(400, 'A deadline must be confirmed.');
+    deadline = dsaDeadline(b.deadlineAt);
+  }
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM dsa_sheets').first('n');
+  if (count >= 30) throw new HttpError(400, 'Sheet limit reached (30).');
+  const now = Date.now();
+  const row = await env.DB.prepare('INSERT INTO dsa_sheets (name, total, created_at, deadline_at, deadline_set_at) VALUES (?, ?, ?, ?, ?) RETURNING id')
+    .bind(name, total, now, deadline, deadline ? now : null).first();
+  return json({ ok: true, id: row.id }, 201);
+}
+async function dsaSetDeadline(req, env, id) {
+  const b = await body(req);
+  if (b.confirm !== 'PERMANENT') throw new HttpError(400, 'A deadline must be confirmed.');
+  const t = dsaDeadline(b.deadlineAt);
+  const r = await env.DB.prepare('UPDATE dsa_sheets SET deadline_at = ?, deadline_set_at = ? WHERE id = ? AND deadline_at IS NULL').bind(t, Date.now(), id).run();
+  if (!r.meta.changes) {
+    if (!(await dsaSheet(env, id))) throw new HttpError(404, 'No such sheet.');
+    throw new HttpError(409, 'This sheet already has a deadline. It can never be changed.');
+  }
+  return json({ ok: true });
+}
+async function dsaRaiseTotal(req, env, id) {
+  const b = await body(req);
+  const total = Math.floor(Number(b.total));
+  const sh = await dsaSheet(env, id);
+  if (!sh) throw new HttpError(404, 'No such sheet.');
+  if (!(total > sh.total && total <= 5000)) throw new HttpError(400, `The new total must be more than ${sh.total} (up to 5000).`);
+  // Raising it past what you've solved re-opens a finished sheet.
+  await env.DB.prepare('UPDATE dsa_sheets SET total = ?, done_at = CASE WHEN solved >= ? THEN done_at ELSE NULL END WHERE id = ? AND total < ?')
+    .bind(total, total, id, total).run();
+  return json({ ok: true });
+}
+async function dsaDeleteSheet(env, id) {
+  let r;
+  try { r = await env.DB.prepare('DELETE FROM dsa_sheets WHERE id = ?').bind(id).run(); } catch {
+    throw new HttpError(409, 'Only a sheet with no deadline and nothing logged can be deleted.');
+  }
+  if (!r.meta.changes) throw new HttpError(404, 'No such sheet.');
+  return json({ ok: true });
+}
+async function dsaSettings(req, env) {
+  const b = await body(req);
+  const target = Math.floor(Number(b.target ?? 0));
+  if (!(target >= 0 && target <= 100)) throw new HttpError(400, 'The daily target must be 0–100.');
+  let habit = '';
+  if (b.habitId != null && b.habitId !== '') {
+    const h = await env.DB.prepare('SELECT id FROM habits WHERE id = ?').bind(Number(b.habitId) | 0).first();
+    if (!h) throw new HttpError(400, 'Pick one of your habits.');
+    habit = String(h.id);
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'dsa_target'").bind(String(target)),
+    env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'dsa_habit'").bind(habit),
+  ]);
+  return json({ ok: true });
+}
+
 // ─── pages ─────────────────────────────────────────────────────────────────
 const shellOf = (env, url) => env.ASSETS.fetch(new Request(new URL('/', url)));
 async function render(env, url, view, extraHeaders = {}, shellP = shellOf(env, url)) {
@@ -447,15 +630,17 @@ async function render(env, url, view, extraHeaders = {}, shellP = shellOf(env, u
     }));
 }
 
+// Where to go after signing in: Settings, or back to the DSA page (nothing else).
+const nextOf = (url) => (url.searchParams.get('next') === '/dsa' ? '/dsa' : '');
 async function page(req, env, url, wantAdmin) {
   const c = await readCookie(req, env, url);
   // No signed cookie: answer without touching the database.
-  if (!c) return wantAdmin ? loginPage() : closedPage();
+  if (!c) return wantAdmin ? loginPage({ next: nextOf(url) }) : closedPage();
   const shellP = shellOf(env, url); // in parallel with the database
   const loaded = await loadState(env);
   const epoch = loaded.set.session_epoch ?? '0';
   const level = levelOf(c, epoch);
-  if (!level || (wantAdmin && level !== 'admin')) return wantAdmin ? loginPage() : closedPage();
+  if (!level || (wantAdmin && level !== 'admin')) return wantAdmin ? loginPage({ next: nextOf(url) }) : closedPage();
   const headers = { 'x-shoyo-cache': 'app' };
   // Keep owner devices signed in: renew the year whenever a month of it has passed.
   if (c.o < days(OWNER_DAYS - 30)) headers['set-cookie'] = await makeCookie(env, url, { ...c, o: days(OWNER_DAYS) });
@@ -476,17 +661,18 @@ async function rum(req, env, url) {
 const redirect = (to, cookie) => new Response(null, { status: 303, headers: { location: to, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) } });
 
 async function login(req, env, url) {
-  if (await lockedOut(env, req)) return loginPage({ error: 'Too many tries. Wait 15 minutes.', locked: true, status: 429 });
+  const next = nextOf(url);
+  if (await lockedOut(env, req)) return loginPage({ error: 'Too many tries. Wait 15 minutes.', locked: true, status: 429, next });
   const form = await req.formData().catch(() => null);
   const password = form?.get('password');
   if (!password || !(await checkPassword(env, password))) {
     await recordFailure(env, req);
-    return loginPage({ error: 'Wrong password.', status: 401 });
+    return loginPage({ error: 'Wrong password.', status: 401, next });
   }
   const epoch = await epochOf(env);
   const c = await readCookie(req, env, url);
   const o = levelOf(c, epoch) ? Math.max(c.o, days(OWNER_DAYS)) : days(OWNER_DAYS);
-  return redirect('/admin', await makeCookie(env, url, { o, a: days(ADMIN_DAYS), e: epoch }));
+  return redirect(next || '/admin', await makeCookie(env, url, { o, a: days(ADMIN_DAYS), e: epoch }));
 }
 
 async function ownerLink(req, env, url, key) {
@@ -585,7 +771,7 @@ export default {
   async fetch(req, env0) {
     const url = new URL(req.url);
     const p = url.pathname;
-    if (!p.startsWith('/api/') && !['/', '/admin', '/login', '/logout'].includes(p) && !/^\/(admin|v|o)\//.test(p)) return env0.ASSETS.fetch(req);
+    if (!p.startsWith('/api/') && !['/', '/dsa', '/admin', '/login', '/logout'].includes(p) && !/^\/(admin|v|o)\//.test(p)) return env0.ASSETS.fetch(req);
     const primary = /^\/(v|o)\//.test(p) || p === '/login';
     const session = env0.DB.withSession ? env0.DB.withSession(primary ? 'first-primary' : (bookmarkOf(req, url) || 'first-unconstrained')) : env0.DB;
     const env = { ...env0, DB: session };
@@ -600,7 +786,7 @@ export default {
 
 async function handle(req, env, url, p) {
     try {
-      const home = p === '/', admin = p === '/admin' || p.startsWith('/admin/');
+      const home = p === '/' || p === '/dsa', admin = p === '/admin' || p.startsWith('/admin/');
       let m;
       if (req.method === 'GET' || req.method === 'HEAD') {
         if (home || admin) return await page(req, env, url, admin);
@@ -617,6 +803,7 @@ async function handle(req, env, url, p) {
           if (!level) return fail(401, 'Sign in first.');
           return json(viewFor(level, loaded), 200, { 'x-shoyo-db': loaded.db });
         }
+        if (p === '/api/dsa/report') { await need(req, env, url, 'owner'); return await dsaReport(env, url); }
         if (!p.startsWith('/api/')) return env.ASSETS.fetch(req);
         return fail(405, 'Method not allowed');
       }
@@ -631,6 +818,8 @@ async function handle(req, env, url, p) {
         case p === '/api/hooks/media': return await mediaHook(req, env);
         case p === '/api/rum': return await rum(req, env, url);
         case p === '/api/checkin': return await checkin(req, env, need(req, env, url, 'owner'));
+        case p === '/api/dsa/log': return await dsaLog(req, env, need(req, env, url, 'owner'));
+        case p === '/api/dsa/undo': return await dsaUndo(req, env, need(req, env, url, 'owner'));
         case !p.startsWith('/api/admin/'): return fail(404, 'Not found');
       }
       await need(req, env, url, 'admin');
@@ -646,6 +835,10 @@ async function handle(req, env, url, p) {
         case !!(m = p.match(/^\/api\/admin\/shares\/([a-f0-9]{8})\/cancel$/)): return await cancelShare(env, m[1]);
         case p === '/api/admin/owner-link': return await newOwnerLink(env, url);
         case p === '/api/admin/sign-out-others': return await signOutOthers(env, url);
+        case p === '/api/admin/dsa/sheets': return await dsaCreateSheet(req, env);
+        case p === '/api/admin/dsa/settings': return await dsaSettings(req, env);
+        case !!(m = p.match(/^\/api\/admin\/dsa\/sheets\/(\d{1,9})\/(deadline|total|delete)$/)):
+          return await ({ deadline: dsaSetDeadline, total: dsaRaiseTotal, delete: (r, e, id) => dsaDeleteSheet(e, id) })[m[2]](req, env, +m[1]);
         default: return fail(404, 'Not found');
       }
     } catch (e) {

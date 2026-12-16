@@ -8,6 +8,7 @@
   const saveData = !!(navigator.connection && navigator.connection.saveData);
   const ADMIN_JS = '/assets/admin.js';
   const MUSIC_JS = '/assets/music.js';
+  const DSA_JS = '/assets/dsa.js';
   let S = window.__B || {};
   // ── Load timings (sent once per visit from your own devices) ──────────
   const T = { errors: [] };
@@ -20,7 +21,7 @@
   addEventListener('unhandledrejection', (e) => { if (T.errors.length < 6) T.errors.push('promise: ' + String(e.reason?.message || e.reason).slice(0, 160)); });
   // A page opened from the copy kept on this device carries older numbers:
   // show it at once, fetch the latest straight away, and hold check-ins until then.
-  let stale = !S.now || Math.abs(Date.now() - S.now) > 15000;
+  let stale = root.hasAttribute('data-kept') || !S.now || Math.abs(Date.now() - S.now) > 15000;
   let offset = stale ? 0 : S.now - Date.now();
   const dayOver = () => stale && S.nextReset && Date.now() >= S.nextReset;
   if (stale) root.dataset.stale = dayOver() ? 'day' : '';
@@ -212,7 +213,7 @@
   wrapEl.addEventListener('pointerdown', (e) => { if (!e.target.closest('.chk')) sx = e.clientX; });
   wrapEl.addEventListener('pointerup', (e) => { if (sx !== null && Math.abs(e.clientX - sx) > 50) turn(e.clientX < sx ? 1 : -1); sx = null; });
   addEventListener('keydown', (e) => {
-    if (root.dataset.view === 'admin' || !$('#scrim').hidden || e.target.closest('input,textarea')) return;
+    if (root.dataset.view || !$('#scrim').hidden || e.target.closest('input,textarea')) return;
     if (e.key === 'ArrowRight' || e.key === 'PageDown') turn(1);
     if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1);
   });
@@ -340,12 +341,15 @@
   const cele = $('#cele');
   let celeQueue = [];
   function celebrate(h, list) {
-    celeQueue.push(...list.map((m) => ({ h, m })));
+    for (const m of list) cheer({ top: `Level ${m.level} unlocked`, medal: '褒', title: m.reward, text: `${m.days} days of ${h.name}, unbroken.`, btn: 'Claim reward' });
+  }
+  function cheer(c) {
+    celeQueue.push(c);
     if (cele.hidden) showNextCele();
   }
   function showNextCele() {
     const it = celeQueue.shift(); if (!it) return;
-    $('#celeCard').innerHTML = `<div class="lvl">Level ${it.m.level} unlocked</div><div class="medal" lang="ja">褒</div><h3>${esc(it.m.reward)}</h3><p>${it.m.days} days of ${esc(it.h.name)}, unbroken.</p><button class="btn" id="celeOk">Claim reward</button>`;
+    $('#celeCard').innerHTML = `<div class="lvl">${esc(it.top)}</div><div class="medal" lang="ja">${esc(it.medal)}</div><h3>${esc(it.title)}</h3><p>${esc(it.text)}</p><button class="btn" id="celeOk">${esc(it.btn)}</button>`;
     cele.hidden = false; requestAnimationFrame(() => cele.classList.add('show'));
     $('#celeOk').focus();
     $('#celeOk').onclick = closeCele;
@@ -517,20 +521,24 @@
   })();
 
   // ── Routing (SPA, so music never stops between pages) ────────────────
-  let adminMod = null, unmount = null;
+  const mods = {};
+  let unmount = null;
   function route() {
-    const admin = !guest && location.pathname.startsWith('/admin');
-    root.dataset.view = admin ? 'admin' : '';
+    const p = location.pathname;
+    const v = guest ? '' : p.startsWith('/admin') ? 'admin' : p === '/dsa' ? 'dsa' : '';
+    root.dataset.view = v;
     const nav = $('#navBtn');
-    nav.setAttribute('href', admin ? '/' : '/admin');
-    nav.setAttribute('aria-label', admin ? 'Back to today' : 'Settings');
-    nav.innerHTML = admin
+    nav.setAttribute('href', v ? '/' : '/admin');
+    nav.setAttribute('aria-label', v ? 'Back to today' : 'Settings');
+    nav.innerHTML = v
       ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>'
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>';
-    if (admin) {
+    if (v) {
       $('#dash').hidden = true;
-      (adminMod ||= import(ADMIN_JS)).then((m) => { unmount && unmount(); unmount = m.mount($('#view'), SHOYO); })
-        .catch(() => toast('Could not load settings. Check your connection.'));
+      (mods[v] ||= import(v === 'admin' ? ADMIN_JS : DSA_JS)).then((m) => {
+        if (root.dataset.view !== v) return; // moved on while it loaded
+        unmount && unmount(); unmount = m.mount($('#view'), SHOYO);
+      }).catch(() => { mods[v] = null; toast(`Could not load ${v === 'admin' ? 'settings' : 'the DSA tracker'}. Check your connection.`); });
     } else {
       unmount && unmount(); unmount = null;
       $('#dash').hidden = false; render();
@@ -548,8 +556,17 @@
   // ── Public surface for the admin module ───────────────────────────────
   const SHOYO = window.SHOYO = {
     get state() { return S; }, api, refresh, toast, openSheet, closeSheet, esc, ICON, dropPages,
-    navigate, showMedia, shortDate, weekdaysText,
+    navigate, showMedia, shortDate, weekdaysText, celebrate, cheer,
     get current() { return curMedia; },
+    get synced() { return lastSync; },
+    now: () => Date.now() + offset, // the server's clock
+    // A habit ticked from another page (the DSA target) shows as kept, even if
+    // numbers fetched a moment before the tick arrive after it.
+    keep(id, streak) {
+      kept.set(id, { day: S.today, streak });
+      const h = (S.habits || []).find((x) => x.id === id);
+      if (h) Object.assign(h, streak, { doneToday: true });
+    },
   };
 
   // ── Boot ──────────────────────────────────────────────────────────────
