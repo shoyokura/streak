@@ -13,6 +13,18 @@
   // ── Load timings (sent once per visit from your own devices) ──────────
   const T = { errors: [] };
   const mark = (k) => { if (T[k] == null) T[k] = Math.round(performance.now()); };
+  // Settled: the wallpaper is sharp and the music has started (or had its
+  // chance). Background downloads (the next wallpaper, a site update) wait for
+  // this, so they never compete with what you see and hear first.
+  const need = new Set(['poster', 'music']);
+  let settledR;
+  const settled = new Promise((r) => { settledR = r; });
+  const settle = (k) => {
+    need.delete(k);
+    if (k === 'poster') setTimeout(() => settle('music'), 6000);
+    if (!need.size) settledR();
+  };
+  setTimeout(() => settledR(), 15000);
   addEventListener('error', (e) => {
     if (T.errors.length >= 6) return;
     const el = e.target;
@@ -382,7 +394,10 @@
   let cur = 0, curMedia = null, videoAllowed = false;
   const hex2rgb = (h) => { h = h.replace('#', ''); return `${parseInt(h.slice(0, 2), 16)} ${parseInt(h.slice(2, 4), 16)} ${parseInt(h.slice(4, 6), 16)}`; };
   const portrait = () => innerWidth / innerHeight < 0.8;
+  let painted = null;
   function applyPalette(m) {
+    if (painted === m) return;
+    painted = m;
     const p = m.palette;
     root.dataset.mode = p.mode;
     root.style.setProperty('--accent', hex2rgb(p.accent));
@@ -406,6 +421,9 @@
     v.play().catch(() => {});
   }
   let showSeq = 0;
+  // A wallpaper never appears half-drawn: each layer shows the theme's tiny
+  // blurred preview until the sharp still has fully downloaded and decoded,
+  // then the still fades in, then the video once it can play.
   function showMedia(m, instant) {
     if (!m) return;
     curMedia = m;
@@ -414,37 +432,76 @@
     const layer = instant ? layers[cur] : layers[1 - cur];
     const img = layer.querySelector('img');
     const p = portrait();
-    layer.style.setProperty('--fp', p ? `50% ${m.fy * 100}%` : `${m.fx * 100}% ${m.fy * 100}%`);
-    layer.classList.toggle('drift', m.kind !== 'video' && !reduce);
-    if (m.lqip && instant) $('#stage').style.backgroundImage = `url("${m.lqip}")`;
+    const fp = p ? `50% ${m.fy * 100}%` : `${m.fx * 100}% ${m.fy * 100}%`;
     const src = m.base + (p ? 'm.webp' : 'd.webp');
-    const go = () => {
-      if (my !== showSeq) return;
-      if (!instant && !layer.classList.contains('on')) {
-        const old = layers[cur];
-        layer.classList.add('on'); old.classList.remove('on'); cur = 1 - cur;
-        // Remove the outgoing video once it has faded, and only that one: by then
-        // this layer may already be showing the next theme's video.
-        const ov = old.querySelector('video');
-        if (ov) setTimeout(() => { if (!old.classList.contains('on')) ov.remove(); }, 1800);
-      }
-      applyPalette(m); startVideo(layer, m);
+    let swapped = instant || layer.classList.contains('on');
+    const swap = () => {
+      if (swapped || my !== showSeq) return;
+      swapped = true;
+      const old = layers[cur];
+      layer.classList.add('on'); old.classList.remove('on'); cur = 1 - cur;
+      // Remove the outgoing video once it has faded, and only that one: by then
+      // this layer may already be showing the next theme's video.
+      const ov = old.querySelector('video');
+      if (ov) setTimeout(() => { if (!old.classList.contains('on')) ov.remove(); }, 1800);
     };
-    if (instant) img.addEventListener('load', () => mark('poster'), { once: true });
-    if (img.getAttribute('src') === src) return go();
+    const sharp = () => {
+      if (my !== showSeq) return;
+      img.classList.add('ready');
+      if (instant) mark('poster');
+      swap(); applyPalette(m); startVideo(layer, m);
+      settle('poster');
+      prefetchNext();
+    };
+    if (img.getAttribute('src') === src && img.classList.contains('ready')) { layer.style.setProperty('--fp', fp); return sharp(); }
+    layer.querySelector('video')?.remove();
+    layer.style.setProperty('--fp', fp);
+    layer.style.backgroundImage = m.lqip ? `url("${m.lqip}")` : '';
+    layer.classList.toggle('drift', m.kind !== 'video' && !reduce);
+    img.classList.remove('ready');
     img.src = src;
-    if (instant) go(); else img.decode().then(go, go);
+    if (instant && m.lqip) $('#stage').style.backgroundImage = `url("${m.lqip}")`;
+    const decoded = img.decode().catch(() => {});
+    decoded.then(sharp);
+    if (instant) { applyPalette(m); return; }
+    // A tap answers at once: if the still is not ready within a moment
+    // (not kept on this device yet), switch to the blurred preview and the
+    // new colours now, and let the still sharpen in when it arrives.
+    setTimeout(() => { if (my === showSeq && !img.classList.contains('ready')) { swap(); applyPalette(m); } }, 120);
   }
-  function nextFromBag() {
+  // The bag decides the order of wallpapers; peeking keeps that order intact.
+  function bagState() {
     const live = (S.media || []).filter((m) => m.status === 'live');
-    if (!live.length) return null;
     let bag = [];
     try { bag = JSON.parse(localStorage.getItem('shoyo.bag') || '[]'); } catch {}
     bag = bag.filter((id) => live.some((m) => m.id === id) && id !== curMedia?.id);
-    if (!bag.length) { bag = live.map((m) => m.id).filter((id) => id !== curMedia?.id).sort(() => Math.random() - .5); }
+    if (!bag.length) bag = live.map((m) => m.id).filter((id) => id !== curMedia?.id).sort(() => Math.random() - .5);
+    try { localStorage.setItem('shoyo.bag', JSON.stringify(bag)); } catch {}
+    return { live, bag };
+  }
+  function nextFromBag() {
+    const { live, bag } = bagState();
+    if (!live.length) return null;
     const id = bag.shift() || live[0].id;
     try { localStorage.setItem('shoyo.bag', JSON.stringify(bag)); localStorage.setItem('shoyo.last', id); } catch {}
     return live.find((m) => m.id === id);
+  }
+  // Fetch the next wallpaper's still quietly (about 50–100 KB), so the next tap
+  // (or the next visit) shows it sharp straight away.
+  let prefetched = '';
+  function prefetchNext() {
+    if (saveData || guest) return;
+    const fixed = S.settings?.themeMode === 'fixed';
+    if (fixed) return;
+    settled.then(() => (window.requestIdleCallback || setTimeout)(() => {
+      const { live, bag } = bagState();
+      const m = live.find((x) => x.id === bag[0]);
+      if (!m) return;
+      const url = m.base + (portrait() ? 'm.webp' : 'd.webp');
+      if (url === prefetched) return;
+      prefetched = url;
+      const im = new Image(); im.decoding = 'async'; im.fetchPriority = 'low'; im.src = url;
+    }));
   }
   $('#shuffle').addEventListener('click', () => { const m = nextFromBag(); if (m && m.id !== curMedia?.id) showMedia(m, false); });
   document.addEventListener('visibilitychange', () => {
@@ -576,7 +633,11 @@
   if (stale && !guest) refresh();
   // Music first: its opening piece is small and usually already on this device.
   import(MUSIC_JS).then((m) => m.init({ wrap: $('#music'), btn: $('#mBtn'), vol: $('#mVol'), skip: $('#mNext'), state: S }))
-    .then(() => window.SHOYO_MUSIC?.audio.addEventListener('playing', () => mark('music'), { once: true })).catch(() => {});
+    .then(() => {
+      const a = window.SHOYO_MUSIC?.audio;
+      if (!a) return settle('music');
+      a.addEventListener('playing', () => { mark('music'); settle('music'); }, { once: true });
+    }).catch(() => settle('music'));
   // Report how this visit loaded, once, about 25 s in (or when leaving sooner).
   let sent = false;
   function report() {
@@ -602,8 +663,17 @@
     idle(() => {
       // Video waits until the page is fully loaded: the still image is what you see first.
       videoAllowed = !reduce && !saveData;
-      if (curMedia) startVideo(layers[cur], curMedia);
+      // (If the still is not sharp yet, the video starts right after it is.)
+      if (curMedia && layers[cur].querySelector('img.ready')) startVideo(layers[cur], curMedia);
     });
-    if (!guest && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if (!guest && 'serviceWorker' in navigator) {
+      // A waiting update asks whether this page is ready for it (see sw.js).
+      try {
+        const ch = new BroadcastChannel('shoyo-sw');
+        ch.onmessage = (e) => { if (e.data === 'ready?') settled.then(() => ch.postMessage('ready')); };
+        settled.then(() => ch.postMessage('ready'));
+      } catch {}
+      settled.then(() => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    }
   });
 })();

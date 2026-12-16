@@ -11,8 +11,22 @@ const PRECACHE = __PRECACHE__;
 // latest numbers (however recently the copy was saved).
 const kept = async (res) => new Response((await res.text()).replace('<html ', '<html data-kept '), { status: res.status, statusText: res.statusText, headers: res.headers });
 
+// An update downloads its files only once open pages have their wallpaper
+// and music (they answer "ready"), or after 15 s, so it never slows what you
+// see and hear first. With no page open it goes straight ahead.
+async function pagesReady() {
+  const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!open.length || typeof BroadcastChannel === 'undefined') return;
+  await new Promise((done) => {
+    const ch = new BroadcastChannel('shoyo-sw');
+    const end = () => { clearTimeout(t); ch.close(); done(); };
+    const t = setTimeout(end, 15000);
+    ch.onmessage = (m) => { if (m.data === 'ready') end(); };
+    ch.postMessage('ready?');
+  });
+}
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(STATIC).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  e.waitUntil(pagesReady().then(() => caches.open(STATIC)).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   // Keep the previous version's files one more round: a page saved before this

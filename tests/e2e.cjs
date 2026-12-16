@@ -217,6 +217,50 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   assert.deepEqual(landed, { layers: 1, kind: 'video', own: true, playing: true });
   ok('quick theme switches: the theme you land on shows and plays its own video');
 
+  // Slow network: a wallpaper never shows half-drawn, and a tap answers at once.
+  {
+    const wctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', storageState: await ctx.storageState() });
+    const wp = await wctx.newPage();
+    let hold = 0;
+    const asked = []; wp.on('request', (r) => asked.push(new URL(r.url()).pathname));
+    await wp.route('**/wallpapers/**/*.webp', async (r) => { await new Promise((res) => setTimeout(res, hold)); r.continue(); });
+    await wp.route('**/*.mp4', (r) => r.abort());
+    hold = 2500;
+    await wp.goto(BASE, { waitUntil: 'commit' });
+    await wp.waitForSelector('#list .habit');
+    const early = await wp.evaluate(() => {
+      const l = document.querySelector('.layer.on'), img = l.querySelector('img');
+      return { preview: /^url\("data:image/.test(l.style.backgroundImage), sharp: img.classList.contains('ready'), shown: getComputedStyle(img).opacity };
+    });
+    assert.deepEqual(early, { preview: true, sharp: false, shown: '0' }, 'while the still downloads, only the blurred preview shows');
+    await wp.waitForFunction(() => document.querySelector('.layer.on img.ready'), null, { timeout: 10000 });
+    const done = await wp.evaluate(() => { const img = document.querySelector('.layer.on img'); return img.complete && img.naturalWidth > 0; });
+    assert.equal(done, true, 'the still appears only once fully loaded');
+    // A tap on a slow connection: the next theme (colours + preview) within a moment.
+    const before = await wp.evaluate(() => window.SHOYO.current.id);
+    hold = 3000;
+    await wp.evaluate(() => caches.keys().then((k) => Promise.all(k.map((x) => caches.delete(x)))));
+    const t0 = Date.now();
+    await wp.click('#shuffle');
+    await wp.waitForFunction((id) => {
+      const on = document.querySelectorAll('.layer.on');
+      return window.SHOYO.current.id !== id && on.length === 1 && on[0].style.backgroundImage.includes(window.SHOYO.current.lqip.slice(0, 40))
+        && document.querySelector('#themeName span').textContent === window.SHOYO.current.title;
+    }, before, { timeout: 2000 });
+    const answered = Date.now() - t0;
+    assert.ok(answered < 1000, `tap answered in ${answered} ms`);
+    assert.equal(await wp.evaluate(() => !!document.querySelector('.layer.on img.ready')), false, 'not sharp yet: the preview is showing');
+    await wp.waitForFunction(() => document.querySelector('.layer.on img.ready'), null, { timeout: 10000 });
+    // Once the page has settled, the next wallpaper in line is fetched quietly.
+    hold = 0;
+    const nextId = await wp.evaluate(() => JSON.parse(localStorage.getItem('shoyo.bag'))[0]);
+    const t1 = Date.now();
+    while (!asked.some((u) => u.startsWith(`/wallpapers/${nextId}/`)) && Date.now() - t1 < 20000) await wp.waitForTimeout(250);
+    assert.ok(asked.some((u) => u === `/wallpapers/${nextId}/d.webp`), 'the next wallpaper is fetched ahead: ' + nextId);
+    ok(`slow network: only the blurred preview until the still is complete; a tap shows the next theme in ${answered} ms, sharpening when it arrives`);
+    await wctx.close();
+  }
+
   await page.goto(BASE + '/admin'); await page.waitForTimeout(1200);
   await page.click('[data-tab=themes]'); await page.waitForSelector('.tcard[data-m]');
   await page.waitForTimeout(800);
@@ -326,11 +370,18 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   // ── instant repeat visits ────────────────────────────────────────────
   await page.goto(BASE); await page.waitForTimeout(1500);
   await page.mouse.click(5, 450);
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('shoyo.music') || '{}').next, null, { timeout: 30000 });
-  const kept = await page.evaluate(async () => ({ next: JSON.parse(localStorage.getItem('shoyo.music')).next, files: (await (await caches.open('shoyo-music-start')).keys()).map((r) => new URL(r.url).pathname) }));
-  const keptSeg = kept.files.find((f) => f.endsWith('.m4s'));
-  assert.equal(kept.files.length, 3, 'manifest, header and one piece kept: ' + kept.files);
-  assert.equal(keptSeg, `/music/${kept.next.id}/${String(kept.next.at).padStart(3, '0')}.m4s`);
+  // Three starting points are kept on this device, all on 3-minute marks
+  // (18 pieces of 10 s), never the one this visit started from.
+  await page.waitForFunction(() => (JSON.parse(localStorage.getItem('shoyo.music') || '{}').pool || []).length === 3, null, { timeout: 30000 });
+  const kept = await page.evaluate(async () => ({ m: JSON.parse(localStorage.getItem('shoyo.music')), files: (await (await caches.open('shoyo-music-start')).keys()).map((r) => new URL(r.url).pathname) }));
+  const pool = kept.m.pool;
+  assert.equal(kept.files.length, 5, 'manifest, header and three pieces kept: ' + kept.files);
+  for (const x of pool) {
+    assert.equal(x.at % 18, 0, 'a 3-minute mark: ' + x.at);
+    assert.ok(kept.files.includes(`/music/${x.id}/${String(x.at).padStart(3, '0')}.m4s`));
+    assert.notDeepEqual(x, kept.m.lastAt, 'the point just used is not kept again');
+  }
+  assert.equal(new Set(pool.map((x) => x.at)).size, 3, 'three different points');
   const fetched = []; const onReq = (r) => fetched.push(new URL(r.url()).pathname); page.on('request', onReq);
   const tNav = Date.now();
   const navRes = await page.reload({ waitUntil: 'commit' });
@@ -342,9 +393,29 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   const tMusic = Date.now() - tNav;
   page.off('request', onReq);
   assert.equal(navRes.fromServiceWorker(), true, 'page came from the copy on this device');
-  assert.equal(fetched.includes(keptSeg), false, 'the opening piece of music came from this device');
-  assert.equal(await page.evaluate(() => window.SHOYO_MUSIC.current().id), kept.next.id);
-  ok(`repeat visit opens from this device (${tShown} ms), latest numbers follow; music starts from the kept piece (${tMusic} ms)`);
+  const used = await page.evaluate(() => JSON.parse(localStorage.getItem('shoyo.music')).lastAt);
+  assert.ok(pool.some((x) => x.id === used.id && x.at === used.at), 'started from a kept point: ' + JSON.stringify(used));
+  assert.notDeepEqual(used, kept.m.lastAt, 'not where the last visit started');
+  assert.equal(fetched.includes(`/music/${used.id}/${String(used.at).padStart(3, '0')}.m4s`), false, 'the opening piece of music came from this device');
+  ok(`repeat visit opens from this device (${tShown} ms), latest numbers follow; music starts from a kept 3-minute point (${tMusic} ms)`);
+  // Quick reloads (before any refill) each start somewhere new.
+  const starts = [used];
+  for (let i = 0; i < 2; i++) {
+    await page.reload(); await page.waitForTimeout(600); await page.mouse.click(5, 450);
+    await page.waitForFunction(() => window.SHOYO_MUSIC && !window.SHOYO_MUSIC.audio.paused, null, { timeout: 15000 });
+    const s = await page.evaluate(() => JSON.parse(localStorage.getItem('shoyo.music')).lastAt);
+    assert.notDeepEqual(s, starts.at(-1), 'a quick reload starts at a different point');
+    assert.equal(s.at % 18, 0);
+    starts.push(s);
+  }
+  ok(`quick reloads start at different 3-minute points: ${starts.map((x) => x.at / 6 + ' min').join(', ')}`);
+  // A site update waits for the page: it asks "ready?" and gets "ready" once
+  // the wallpaper is sharp and the music is playing.
+  const reply = await page.evaluate(() => new Promise((res) => {
+    const ch = new BroadcastChannel('shoyo-sw'); ch.onmessage = (e) => res(e.data); ch.postMessage('ready?'); setTimeout(() => res('no answer'), 3000);
+  }));
+  assert.equal(reply, 'ready');
+  ok('a site update waits until the wallpaper and music are in (the page answers "ready")');
   const st5 = await state();
   assert.equal(await page.evaluate(() => window.SHOYO.state.now > Date.now() - 20000), true);
   assert.equal(st5.access, 'admin');
