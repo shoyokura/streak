@@ -407,18 +407,67 @@
     $('#themeName').innerHTML = `${m.kanji ? `<b lang="ja">${esc(m.kanji)}</b>` : ''}<span>${esc(m.title)}</span>`;
     FX.style(m.particles || (p.mode === 'light' ? 'petals' : 'motes'));
   }
+  // Videos play only once the whole file is on this device, so they can never
+  // freeze mid-loop on a slow connection: the still shows until then. The
+  // last few videos stay kept here (Cache Storage), so they start instantly
+  // next time.
+  const VKEEP = 'shoyo-video', VMAX = 6;
+  let vAbort = null;
+  async function videoUrl(url, signal) {
+    let c = null;
+    try { c = 'caches' in window ? await caches.open(VKEEP) : null; } catch {}
+    let res = c && (await c.match(url).catch(() => null));
+    if (!res) {
+      res = await fetch(url, { signal });
+      if (!res.ok) throw new Error(res.status);
+      if (c) await c.put(url, res.clone()).catch(() => {});
+    }
+    const blob = await res.blob();
+    // Keep only the most recent few.
+    try {
+      let list = JSON.parse(localStorage.getItem('shoyo.vids') || '[]').filter((u) => u !== url);
+      list.push(url);
+      const drop = list.slice(0, Math.max(0, list.length - VMAX));
+      list = list.slice(-VMAX);
+      localStorage.setItem('shoyo.vids', JSON.stringify(list));
+      if (c) for (const u of drop) c.delete(u).catch(() => {});
+    } catch {}
+    return URL.createObjectURL(blob);
+  }
+  function dropVideo(v) {
+    if (!v) return;
+    v.pause(); v.remove();
+    if (v._url) { URL.revokeObjectURL(v._url); v._url = null; }
+  }
   function startVideo(layer, m) {
-    layer.querySelector('video')?.remove();
+    dropVideo(layer.querySelector('video'));
     if (m.kind !== 'video' || !videoAllowed) return;
+    vAbort?.abort();
+    const ctl = vAbort = new AbortController();
+    const file = m.base + (portrait() ? 'm.mp4' : 'd.mp4');
     const v = document.createElement('video');
     v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
     v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.disablePictureInPicture = true;
     v.preload = 'auto';
-    v.src = m.base + (portrait() ? 'm.mp4' : 'd.mp4');
-    v.addEventListener('playing', () => { v.classList.add('ready'); mark('video'); T.videoFile = v.currentSrc.replace(location.origin, ''); }, { once: true });
-    v.addEventListener('waiting', () => { T.videoStalls = (T.videoStalls || 0) + 1; });
+    v.dataset.src = file;
+    // Should it ever stop to wait anyway, fade back to the still instead of
+    // showing a frozen frame, and fade in again when it moves.
+    let held = 0;
+    v.addEventListener('playing', () => {
+      clearTimeout(held); v.classList.add('ready'); mark('video'); if (!T.videoFile) T.videoFile = file;
+    });
+    v.addEventListener('waiting', () => {
+      T.videoStalls = (T.videoStalls || 0) + 1;
+      clearTimeout(held); held = setTimeout(() => v.classList.remove('ready'), 2000);
+    });
     layer.appendChild(v);
-    v.play().catch(() => {});
+    const t0 = performance.now();
+    videoUrl(file, ctl.signal).then((url) => {
+      if (ctl.signal.aborted || !v.isConnected) { URL.revokeObjectURL(url); return; }
+      if (T.videoGet == null) T.videoGet = Math.round(performance.now() - t0);
+      v._url = url; v.src = url;
+      v.play().catch(() => {});
+    }).catch(() => { /* no network: the still stays */ });
   }
   let showSeq = 0;
   // A wallpaper never appears half-drawn: each layer shows the theme's tiny
@@ -443,7 +492,7 @@
       // Remove the outgoing video once it has faded, and only that one: by then
       // this layer may already be showing the next theme's video.
       const ov = old.querySelector('video');
-      if (ov) setTimeout(() => { if (!old.classList.contains('on')) ov.remove(); }, 1800);
+      if (ov) setTimeout(() => { if (!old.classList.contains('on')) dropVideo(ov); }, 1800);
     };
     const sharp = () => {
       if (my !== showSeq) return;
@@ -454,7 +503,7 @@
       prefetchNext();
     };
     if (img.getAttribute('src') === src && img.classList.contains('ready')) { layer.style.setProperty('--fp', fp); return sharp(); }
-    layer.querySelector('video')?.remove();
+    dropVideo(layer.querySelector('video'));
     layer.style.setProperty('--fp', fp);
     layer.style.backgroundImage = m.lqip ? `url("${m.lqip}")` : '';
     layer.classList.toggle('drift', m.kind !== 'video' && !reduce);
@@ -650,7 +699,7 @@
     const body = {
       v: root.dataset.v, cached: T.cached, theme: curMedia?.id,
       nav: { type: n.type, ttfb: Math.round(n.responseStart || 0), dom: Math.round(n.domContentLoadedEventEnd || 0), load: Math.round(n.loadEventEnd || 0), kb: Math.round((n.transferSize || 0) / 1024), sw: n.workerStart > 0 },
-      fcp: Math.round(fcp?.startTime || 0), habits: T.habits, poster: T.poster, fresh: T.fresh, music: T.music, video: T.video, videoFile: T.videoFile, videoStalls: T.videoStalls || 0,
+      fcp: Math.round(fcp?.startTime || 0), habits: T.habits, poster: T.poster, fresh: T.fresh, music: T.music, video: T.video, videoFile: T.videoFile, videoGet: T.videoGet, videoStalls: T.videoStalls || 0,
       net: { type: c.effectiveType, down: c.downlink, rtt: c.rtt, saveData: c.saveData }, screen: `${innerWidth}x${innerHeight}`, slow, errors: T.errors,
     };
     fetch('/api/rum', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});

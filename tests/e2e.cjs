@@ -212,7 +212,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await page.waitForTimeout(4000);
   const landed = await page.evaluate(() => {
     const on = document.querySelectorAll('.layer.on'), v = on[0] && on[0].querySelector('video'), m = window.SHOYO.current;
-    return { layers: on.length, kind: m.kind, own: !!v && v.src.includes(m.base), playing: !!v && !v.paused };
+    return { layers: on.length, kind: m.kind, own: !!v && v.dataset.src.includes(m.base) && v.src.startsWith('blob:'), playing: !!v && !v.paused };
   });
   assert.deepEqual(landed, { layers: 1, kind: 'video', own: true, playing: true });
   ok('quick theme switches: the theme you land on shows and plays its own video');
@@ -258,6 +258,39 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
     while (!asked.some((u) => u.startsWith(`/wallpapers/${nextId}/`)) && Date.now() - t1 < 20000) await wp.waitForTimeout(250);
     assert.ok(asked.some((u) => u === `/wallpapers/${nextId}/d.webp`), 'the next wallpaper is fetched ahead: ' + nextId);
     ok(`slow network: only the blurred preview until the still is complete; a tap shows the next theme in ${answered} ms, sharpening when it arrives`);
+
+    // Videos: nothing plays until the whole file is here, so a slow
+    // connection can never freeze one mid-loop; next time it comes from this device.
+    await wp.unroute('**/*.mp4');
+    await wp.route('**/*.mp4', async (r) => { await new Promise((res) => setTimeout(res, 3000)); r.continue(); });
+    await wp.evaluate(() => caches.delete('shoyo-video'));
+    hold = 0;
+    await wp.reload({ waitUntil: 'commit' });
+    await wp.waitForSelector('.layer.on video', { state: 'attached', timeout: 15000 });
+    await wp.waitForTimeout(800);
+    const waiting = await wp.evaluate(() => { const v = document.querySelector('.layer.on video'); return { src: v.getAttribute('src'), ready: v.classList.contains('ready') }; });
+    assert.deepEqual(waiting, { src: null, ready: false }, 'while the video downloads, the still shows');
+    await wp.waitForSelector('.layer.on video.ready', { state: 'attached', timeout: 20000 });
+    const whole = await wp.evaluate(() => { const v = document.querySelector('.layer.on video'); return { blob: v.src.startsWith('blob:'), all: v.buffered.length === 1 && v.buffered.end(0) >= v.duration - 0.1, playing: !v.paused }; });
+    assert.deepEqual(whole, { blob: true, all: true, playing: true }, 'the video plays from the whole file');
+    const vfile = await wp.evaluate(() => document.querySelector('.layer.on video').dataset.src);
+    await wp.evaluate(() => localStorage.setItem('shoyo.bag', JSON.stringify([window.SHOYO.current.id])));
+    const before2 = asked.length;
+    await wp.reload({ waitUntil: 'commit' });
+    const t2 = Date.now();
+    await wp.waitForSelector('.layer.on video.ready', { state: 'attached', timeout: 20000 });
+    const again = Date.now() - t2;
+    const sameTheme = await wp.evaluate(() => document.querySelector('.layer.on video').dataset.src);
+    assert.equal(sameTheme, vfile);
+    assert.equal(asked.slice(before2).includes(vfile), false, 'kept video not downloaded again');
+    // Freeze guard: a video that stops to wait fades back to the still after 2 s.
+    await wp.waitForTimeout(1500); // past the brief wait every video has as it starts
+    await wp.evaluate(() => document.querySelector('.layer.on video').dispatchEvent(new Event('waiting')));
+    await wp.waitForTimeout(2300);
+    assert.equal(await wp.evaluate(() => document.querySelector('.layer.on video').classList.contains('ready')), false);
+    await wp.evaluate(() => document.querySelector('.layer.on video').dispatchEvent(new Event('playing')));
+    assert.equal(await wp.evaluate(() => document.querySelector('.layer.on video').classList.contains('ready')), true);
+    ok(`videos play only once fully downloaded (never freeze), are kept for next time (shown in ${again} ms), and a stall fades back to the still`);
     await wctx.close();
   }
 
@@ -429,8 +462,8 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   const guestUrl = await page.inputValue('#lnk');
   assert.match(guestUrl, /\/v\/[A-Za-z0-9_-]{32}$/);
   await shot(page, 'share-link');
-  await page.click('[data-close]'); await page.waitForTimeout(500);
-  assert.match(await page.textContent('#sl'), /Riya[\s\S]*Not opened/);
+  await page.click('[data-close]');
+  await page.waitForFunction(() => /Riya[\s\S]*Not opened/.test(document.querySelector('#sl')?.textContent || ''), null, { timeout: 8000 });
   ok('Settings → Share makes a one-time link and lists it as not opened');
 
   // Chat apps fetch links for previews: plain GETs must not use the view.
