@@ -398,7 +398,8 @@ input[type=date].in{color-scheme:inherit}
   .tabs button{padding:0 10px;font-size:12px;flex:1;justify-content:center}
   .tabs button span{display:none}
   .tabs button i{font-size:17px}
-  .tabs button{white-space:nowrap;min-width:0}
+  .tabs button{white-space:nowrap;min-width:0;align-items:center}
+  .tabs button i{line-height:1}
   .panel{padding:16px;gap:14px;flex-direction:column}
   .col+.col{border-left:0;padding-left:0}
   .days button{width:100%;flex:1}
@@ -578,4 +579,4 @@ input[type=date].in{color-scheme:inherit}
 @media (max-width:400px){.tabs{gap:0;padding:3px}.tabs button{padding:0 2px}.tabs button i{font-size:14.5px}}
 /* Tablets and narrow windows: the tabs show their kanji only, on one line. */
 .tabs button{white-space:nowrap}
-@media (min-width:721px) and (max-width:1040px){.tabs button span{display:none}.tabs button{padding:0 13px}.tabs button i{font-size:16px}}
+@media (min-width:721px) and (max-width:1040px){.tabs button span{display:none}.tabs button{padding:0 13px;align-items:center}.tabs button i{line-height:1}.tabs button i{font-size:16px}}
