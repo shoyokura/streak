@@ -6,6 +6,8 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const saveData = !!(navigator.connection && navigator.connection.saveData);
+  // Habit icons (line drawings); the emoji only if the icon file is missing.
+  const hicon = (h) => (window.HICONS ? window.HICONS.of(h) : esc(h.icon));
   const ADMIN_JS = '/assets/admin.js';
   const MUSIC_JS = '/assets/music.js';
   const DSA_JS = '/assets/dsa.js';
@@ -79,7 +81,7 @@
   }
   const guest = S.access === 'guest';
   if (guest) root.dataset.guest = '';
-  let syncing = null;
+  let syncing = null, queued = null;
   // New numbers wait while a habit is being held or checked in, so the list is not
   // redrawn under your finger; check-ins made here always show, even if the
   // numbers were fetched a moment before them.
@@ -99,7 +101,9 @@
   const idle = (n) => { busy = Math.max(0, busy + n); if (!busy && pendingS) apply(pendingS); };
   function refresh() {
     if (guest) return Promise.resolve(); // a guest view is a snapshot: no further requests
-    if (syncing) return syncing;
+    // Asked again while one is under way (say, right after a change): run once
+    // more after it, since the one under way may predate the change.
+    if (syncing) return queued || (queued = syncing.then(() => { queued = null; return refresh(); }));
     // The first time, use the request the page already started in its first lines.
     const early = window.__SP; window.__SP = null;
     syncing = api('/api/state', {}, early).then(apply)
@@ -174,7 +178,7 @@
       : `<span class="restmark" lang="ja">${h.started ? '休' : '・'}</span>`;
     return `<li class="habit ${cls}" data-id="${h.id}">
       <span class="sweep"></span>
-      <button class="open" data-open="${h.id}" aria-label="${esc(h.name)} details"><span class="ico">${esc(h.icon)}</span><span class="nm"><b>${esc(h.name)}</b><small>${esc(sub)}</small></span></button>
+      <button class="open" data-open="${h.id}" aria-label="${esc(h.name)} details"><span class="ico">${hicon(h)}</span><span class="nm"><b>${esc(h.name)}</b><small>${esc(sub)}</small></span></button>
       <span class="streak" title="${h.current}-day streak"><svg class="flame"><use href="#flame"/></svg><span class="num"><span><span>${pad(h.current)}</span><span>${pad(h.current + 1)}</span></span></span><span class="unit" lang="ja">日</span></span>
       <button class="chk" role="checkbox" aria-checked="${h.doneToday}" ${h.requiredToday ? '' : 'aria-disabled="true"'} aria-label="${h.doneToday ? `${esc(h.name)} kept today` : `Hold to complete ${esc(h.name)}`}">${mark}</button>
     </li>`;
@@ -308,6 +312,7 @@
     setTimeout(() => { scrim.hidden = true; sheet.innerHTML = ''; }, reduce ? 0 : 380);
     const f = onClose; onClose = null; f && f();
     lastFocus?.focus?.();
+    dispatchEvent(new CustomEvent('shoyo:sheetclose'));
   }
   scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('[data-close]')) closeSheet(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#cele').hidden) closeCele(); else closeSheet(); } });
@@ -334,7 +339,7 @@
       }).join('')}</ol>${pages > 1 ? `<div class="mini-pager"><button data-mp="-1" ${mp === 0 ? 'disabled' : ''} aria-label="Previous levels">${ICON.l}</button><span>${mp + 1} / ${pages}</span><button data-mp="1" ${mp >= pages - 1 ? 'disabled' : ''} aria-label="More levels">${ICON.r}</button></div>` : ''}`;
     };
     const el = openSheet(`
-      <div class="sh-head"><span class="ico">${esc(h.icon)}</span><div><h2>${esc(h.name)}</h2><p>${esc(h.target || weekdaysText(h.weekdays))}</p></div><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+      <div class="sh-head"><span class="ico">${hicon(h)}</span><div><h2>${esc(h.name)}</h2><p>${esc(h.target || weekdaysText(h.weekdays))}</p></div><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
       <div class="stats">
         <div><span class="lbl"><i lang="ja">連続</i>Current</span><b>${h.current}<em>days</em></b></div>
         <div><span class="lbl"><i lang="ja">最長</i>Longest</span><b>${h.longest}<em>days</em></b></div>
@@ -662,7 +667,7 @@
   // ── Public surface for the admin module ───────────────────────────────
   const SHOYO = window.SHOYO = {
     get state() { return S; }, api, refresh, toast, openSheet, closeSheet, esc, ICON, dropPages,
-    navigate, showMedia, shortDate, weekdaysText, celebrate, cheer,
+    navigate, showMedia, shortDate, weekdaysText, celebrate, cheer, hicon,
     get current() { return curMedia; },
     get synced() { return lastSync; },
     now: () => Date.now() + offset, // the server's clock

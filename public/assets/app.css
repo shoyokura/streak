@@ -119,6 +119,8 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .open{display:flex;align-items:center;gap:13px;padding:0 6px 0 9px;height:100%;min-width:0;text-align:left;border-radius:14px}
 .ico{width:40px;height:40px;flex:none;border-radius:12px;display:grid;place-items:center;font-size:19px;background:rgb(var(--text) / .06);border:1px solid var(--line);transition:transform .5s var(--spring)}
 .open:hover .ico{transform:translateY(-1px) scale(1.05)}
+.ico svg{width:20px;height:20px;stroke-width:1.5;color:rgb(var(--text) / .86)}
+.habit.done .ico svg{color:rgb(var(--accent))}
 .nm{display:flex;flex-direction:column;min-width:0}
 .nm b{font-weight:500;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color .5s}
 .nm small{font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -177,6 +179,7 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .sheet.wide{width:min(520px,100%)}
 .sh-head{display:flex;gap:14px;align-items:center}
 .sh-head .ico{width:50px;height:50px;font-size:23px;border-radius:15px}
+.sh-head .ico svg{width:24px;height:24px}
 .sh-head h2{font-family:var(--serif);font-weight:500;font-size:25px;line-height:1.1}
 .sh-head p{color:var(--faint);font-size:13px;margin-top:3px}
 .x{margin-left:auto;width:36px;height:36px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--mute);border:1px solid var(--line)}
@@ -237,7 +240,10 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .in:focus{border-color:rgb(var(--accent) / .7);background:rgb(var(--text) / .09)}
 .in::placeholder{color:var(--faint)}
 input[type=date].in{color-scheme:inherit}
-.emoji-in{width:56px;text-align:center;font-size:21px;padding:0}
+.emoji-in,.icon-in{width:56px;text-align:center;font-size:21px;padding:0}
+.icon-in{display:grid;place-items:center;cursor:pointer}
+.icon-in svg{width:22px;height:22px;stroke-width:1.5}
+.icon-in i{width:18px;height:18px;border-radius:50%;border:1.5px dashed var(--faint)}
 
 .toast{position:fixed;left:50%;bottom:calc(var(--pad) + 52px);z-index:30;transform:translate(-50%,12px);opacity:0;pointer-events:none;padding:10px 18px;border-radius:99px;font-size:13px;max-width:calc(100vw - 32px);text-align:center;transition:opacity .35s,transform .5s var(--ease)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -286,6 +292,19 @@ input[type=date].in{color-scheme:inherit}
 .emojis{display:flex;gap:4px;flex-wrap:wrap}
 .emojis button{width:32px;height:32px;border-radius:9px;font-size:17px;transition:background .2s}
 .emojis button:hover{background:rgb(var(--text) / .08)}
+.emojis button{display:grid;place-items:center;color:rgb(var(--text) / .78)}
+.emojis button svg{width:17px;height:17px;stroke-width:1.5}
+.emojis button[aria-pressed=true]{background:rgb(var(--accent) / .18);color:rgb(var(--accent));box-shadow:inset 0 0 0 1px rgb(var(--accent) / .5)}
+.emojis .more{font-size:13px;letter-spacing:1px;color:var(--mute)}
+.icon-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(50px,1fr));gap:4px;padding:2px}
+.icon-grid button{height:48px;display:grid;place-items:center;border-radius:12px;color:rgb(var(--text) / .82);transition:background .2s}
+.icon-grid button:hover{background:rgb(var(--text) / .07)}
+.icon-grid button[aria-pressed=true]{background:rgb(var(--accent) / .16);color:rgb(var(--accent));box-shadow:inset 0 0 0 1px rgb(var(--accent) / .45)}
+.icon-grid svg{width:22px;height:22px;stroke-width:1.5}
+.icon-grid small{display:none}
+.list-a li button.ico{cursor:pointer}
+.list-a li button.ico:hover{border-color:rgb(var(--accent) / .5)}
+.chip svg{width:14px;height:14px;stroke-width:1.6}
 .ms-rows{display:flex;flex-direction:column;gap:6px}
 .ms-row{display:grid;grid-template-columns:86px 1fr 32px;gap:6px}
 .ms-row .in{height:36px;font-size:13.5px}
@@ -294,6 +313,7 @@ input[type=date].in{color-scheme:inherit}
 .list-a{list-style:none;display:flex;flex-direction:column;flex:1;min-height:0}
 .list-a li{display:flex;align-items:center;gap:12px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:14px;min-width:0}
 .list-a li .ico{width:34px;height:34px;font-size:16px;border-radius:10px}
+.list-a li .ico svg{width:17px;height:17px}
 .list-a .t{flex:1;min-width:0}
 .list-a .t b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .list-a .t small{color:var(--faint);font-size:12px}

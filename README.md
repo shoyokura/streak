@@ -38,6 +38,13 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - **A kept copy can't get stuck:** each kept page belongs to one version of the site, so after an update the device never shows an old page that points at files that are gone. If the page's script or styles still fail to load, the page deletes its kept copy and reloads itself once.
 - **Load timings:** each visit from your own devices sends one small report, about 25 s in or when you leave the page. It holds how long the page, habits, music and video took, plus any file that took over 0.8 s or failed. Reports go only to the Worker's logs, not the database: Cloudflare → shoyo → Observability → Logs, search for `rum`. Guests send nothing.
 
+### Habit icons
+- Habits show thin line icons (from [Lucide](https://lucide.dev), ISC License) instead of emoji, in `public/assets/hicons.js`.
+- A new habit's icon follows its name as you type ("Reading" → book) until you pick one: quick picks under the name, or **···** for all 37.
+- Older habits made with an emoji get an icon from their name first, then from the emoji.
+- To change an icon later: Settings → 習慣 Habits → tap the icon in "Your habits". This is a display choice kept in settings (`habit_icons`); the habit itself stays exactly as created.
+- To add an icon: add it to `hicons.js` and to `HABIT_ICONS` in `src/worker.js` (a unit test checks the two lists match).
+
 ### Streak rules
 - Each habit has its own streak. Streaks are always **calculated from check-ins**, never stored, so they cannot be edited.
 - You can check in once a day, for today only (Asia/Kolkata). The day resets at midnight IST, using server time.

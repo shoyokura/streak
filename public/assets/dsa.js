@@ -210,7 +210,7 @@ export function mount(view, A) {
     if (!r.fresh) return;
     A.keep(r.habitId, r.streak);
     const h = (S().habits || []).find((x) => x.id === r.habitId);
-    A.toast(`Target reached: ${h ? `${h.icon} ${h.name}` : 'your habit'} is kept for today.`, 3600);
+    A.toast(`Target reached: ${h ? h.name : 'your habit'} is kept for today.`, 3600);
     if (h && r.unlocked?.length) setTimeout(() => A.celebrate(h, r.unlocked), 700);
   }
 
@@ -266,7 +266,7 @@ export function mount(view, A) {
     const cap = n === 0 ? 'Nothing yet today. One question keeps your streak alive.'
       : target && n < target ? `${plural(target - n, 'more question')} to reach today's target.`
         : target ? `Target reached: ${n} of ${target}. Anything more is a bonus.` : `${plural(n, 'question')} solved today.`;
-    const link = habit ? `${target ? `Reaching ${target}` : 'Your first question'} ticks ${esc(habit.icon)} ${esc(habit.name)}${habit.doneToday ? ' (kept today)' : ''}.`
+    const link = habit ? `${target ? `Reaching ${target}` : 'Your first question'} ticks ${esc(habit.name)}${habit.doneToday ? ' (kept today)' : ''}.`
       : target ? `Daily target: ${target}.` : '';
     const chips = list.length > (narrow() ? 3 : 6)
       ? `<select class="in" id="ssel" aria-label="Sheet">${list.map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)} · ${s.solved}/${s.total}</option>`).join('')}</select>`
@@ -368,7 +368,7 @@ export function mount(view, A) {
     const sh = openSheet(`<div class="sh-head"><div><h2>Daily target</h2><p>How many questions a day you aim for.</p></div><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
       <form id="tf" class="qf">
         <label class="field"><span>Questions a day (0 = no target)</span><input class="in" name="target" type="number" inputmode="numeric" min="0" max="100" value="${d.target}" required></label>
-        <label class="field"><span>Tick a habit when it's reached</span><select class="in" name="habit"><option value="">No habit</option>${hs.map((h) => `<option value="${h.id}" ${h.id === d.habitId ? 'selected' : ''}>${esc(h.icon)} ${esc(h.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Tick a habit when it's reached</span><select class="in" name="habit"><option value="">No habit</option>${hs.map((h) => `<option value="${h.id}" ${h.id === d.habitId ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></label>
         <p class="hint">The tick is a normal check-in: permanent, and only on the habit's required days. With no target, your first question ticks it.</p>
         <div class="actions"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">Save</button></div>
       </form>`);

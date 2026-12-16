@@ -21,7 +21,7 @@ for (const f of readdirSync(`${DIST}/fonts`)) {
 }
 
 // Leaf modules first, then the files that reference them.
-for (const name of ['music.js', 'dsacalc.js', 'dsa.js', 'admin.js', 'app.css', 'app.js']) {
+for (const name of ['hicons.js', 'music.js', 'dsacalc.js', 'dsa.js', 'admin.js', 'app.css', 'app.js']) {
   const from = `/assets/${name}`;
   const src = replaceAll(read(from));
   const [base, ext] = name.split('.');

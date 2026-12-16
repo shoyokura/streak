@@ -23,6 +23,11 @@ const fail = (status, error, extra = {}) => json({ error, ...extra }, status);
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const nowIso = () => new Date().toISOString();
 const graphemes = (s) => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(s)].length;
+// Habit icon names (line drawings in public/assets/hicons.js; a unit test keeps
+// the two lists the same).
+const HABIT_ICONS = ['code', 'laptop', 'keyboard', 'book', 'study', 'pen', 'brain', 'lotus', 'mic', 'speech', 'languages',
+  'dumbbell', 'run', 'walk', 'bike', 'swim', 'heart', 'water', 'salad', 'apple', 'coffee', 'pill', 'sunrise', 'moon', 'alarm',
+  'phone', 'music', 'guitar', 'piano', 'palette', 'camera', 'wallet', 'target', 'tasks', 'clean', 'sprout', 'pray'];
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 
 async function body(req) {
@@ -97,6 +102,8 @@ async function loadState(env) {
   await promoteBuilt(env, media.results, 'media');
   await promoteBuilt(env, tracks.results, 'tracks');
   const set = Object.fromEntries(settings.results.map((s) => [s.key, s.value]));
+  let looks = {};
+  try { looks = JSON.parse(set.habit_icons || '{}'); } catch {}
 
   const state = {
     now, today: dayStr(today), nextReset: nextResetMs(now),
@@ -104,7 +111,7 @@ async function loadState(env) {
       const input = { startDay: parseDay(h.start_day), mask: h.weekdays, days: byHabit.get(h.id) || new Set(), today };
       const st = computeStreak(input);
       return {
-        id: h.id, name: h.name, icon: h.icon, target: h.target, startDay: h.start_day, weekdays: h.weekdays,
+        id: h.id, name: h.name, icon: h.icon, look: looks[h.id] || '', target: h.target, startDay: h.start_day, weekdays: h.weekdays,
         ...st, total: input.days.size, history: history(input, 42),
         milestones: milestones.results.filter((m) => m.habit_id === h.id).map((m) => ({
           id: m.id, days: m.days, reward: m.reward,
@@ -250,12 +257,25 @@ function parseMilestones(list, floor = 0) {
   return out.sort((a, b) => a.days - b.days);
 }
 
+// A habit's icon is a display choice kept in settings: the habit itself stays
+// exactly as it was created (habits can never be edited).
+async function habitIcon(req, env, id) {
+  const b = await body(req);
+  const icon = String(b.icon || '');
+  if (!HABIT_ICONS.includes(icon)) throw new HttpError(400, 'Pick an icon.');
+  if (!(await env.DB.prepare('SELECT id FROM habits WHERE id = ?').bind(id).first())) throw new HttpError(404, 'No such habit');
+  await env.DB.prepare(`INSERT INTO settings (key, value) VALUES ('habit_icons', json_object(?, ?))
+    ON CONFLICT(key) DO UPDATE SET value = json_set(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$."' || ? || '"', ?)`)
+    .bind(String(id), icon, String(id), icon).run();
+  return json({ ok: true });
+}
+
 async function createHabit(req, env) {
   const b = await body(req);
   if (b.confirm !== 'PERMANENT') throw new HttpError(400, 'Habit creation must be confirmed.');
   const name = clean(b.name, 40), icon = clean(b.icon, 16), target = clean(b.target, 80);
   if (!name) throw new HttpError(400, 'Give the habit a name.');
-  if (!icon || graphemes(icon) > 2) throw new HttpError(400, 'Pick one emoji as the icon.');
+  if (!icon || (!HABIT_ICONS.includes(icon) && graphemes(icon) > 2)) throw new HttpError(400, 'Pick an icon.');
   const today = dayNum(Date.now());
   const start = parseDay(String(b.startDay || ''));
   if (Number.isNaN(start)) throw new HttpError(400, 'Choose a valid start date.');
@@ -826,6 +846,7 @@ async function handle(req, env, url, p) {
       switch (true) {
         case p === '/api/admin/habits': return await createHabit(req, env);
         case p === '/api/admin/milestones': return await addMilestone(req, env);
+        case !!(m = p.match(/^\/api\/admin\/habits\/(\d{1,9})\/icon$/)): return await habitIcon(req, env, +m[1]);
         case p === '/api/admin/settings': return await saveSettings(req, env);
         case p === '/api/admin/media': return await uploadMedia(req, env);
         case !!(m = p.match(/^\/api\/admin\/media\/([a-z0-9-]{1,48})$/)): return await updateMedia(req, env, m[1]);

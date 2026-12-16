@@ -7,7 +7,9 @@ const TABS = [
   { id: 'music', ja: '音楽', en: 'Music' },
   { id: 'share', ja: '共有', en: 'Share' },
 ];
-const EMOJI = ['💻', '📖', '🏋️', '🧘', '🏃', '💃', '🗣️', '✍️', '🎸', '💧', '🥗', '🛌', '🧠', '🎨', '🌅', '🙏', '🧹', '📵'];
+// Quick picks for a new habit's icon (the full set opens with "More").
+const QUICK = ['code', 'book', 'dumbbell', 'lotus', 'run', 'mic', 'keyboard', 'pen', 'water', 'salad', 'moon', 'sunrise', 'brain', 'study', 'languages', 'music', 'phone', 'wallet'];
+const HI = () => window.HICONS;
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const DAYN = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const ACCEPT = 'image/jpeg,image/png,image/webp,image/avif,video/mp4,video/quicktime,video/webm';
@@ -43,7 +45,7 @@ export function mount(view, A) {
   let side = 0; // which column on narrow screens
   const pages = {};
   const narrow = () => innerWidth < 720;
-  const form = { icon: '', name: '', target: '', start: S().today, mask: 127, ms: [{ days: '', reward: '' }] };
+  const form = { icon: '', picked: false, name: '', target: '', start: S().today, mask: 127, ms: [{ days: '', reward: '' }] };
   let rewardHabit = null;
   let formStep = 0; // short screens show the new-habit form in two steps
 
@@ -89,9 +91,9 @@ export function mount(view, A) {
     panel.innerHTML = `${sideToggle('New', 'Your habits')}
       ${showCol(0) ? `<form class="col" id="hf" autocomplete="off">
         <h2><i lang="ja">新</i>New habit</h2>
-        <div class="step" data-step="0"><div class="row"><label class="field"><span>Icon</span><input class="in emoji-in" name="icon" maxlength="16" value="${esc(form.icon)}" placeholder="✦" aria-label="Emoji icon"></label>
+        <div class="step" data-step="0"><div class="row"><div class="field"><span>Icon</span><button type="button" class="in icon-in" id="icoAll" aria-label="${form.icon ? `Icon: ${esc(HI().label(form.icon))}. Choose another` : 'Choose an icon'}">${form.icon ? HI().svg(form.icon) : '<i></i>'}</button></div>
           <label class="field grow"><span>Name</span><input class="in" name="name" maxlength="40" value="${esc(form.name)}" placeholder="e.g. DSA"></label></div>
-        <div class="emojis">${EMOJI.slice(0, narrow() ? 8 : 18).map((e) => `<button type="button" data-emoji="${e}" aria-label="Use ${e}">${e}</button>`).join('')}</div>
+        <div class="emojis">${QUICK.slice(0, narrow() ? 7 : 17).map((k) => `<button type="button" data-hi="${k}" aria-pressed="${k === form.icon}" aria-label="${esc(HI().label(k))}" title="${esc(HI().label(k))}">${HI().svg(k)}</button>`).join('')}<button type="button" class="more" id="icoMore" aria-label="More icons" title="More icons">···</button></div>
         <label class="field"><span>Daily target</span><input class="in" name="target" maxlength="80" value="${esc(form.target)}" placeholder="e.g. 2 problems, no hints"></label></div>
         <div class="step" data-step="1"><div class="row"><label class="field"><span>Starts</span><input class="in" type="date" name="start" min="${S().today}" value="${form.start}" required></label>
           <div class="field grow"><span>Required days</span><div class="days">${DAYS.map((d, i) => `<button type="button" data-day="${i}" aria-pressed="${!!(form.mask >> i & 1)}" aria-label="${DAYN[i]}">${d}</button>`).join('')}</div></div></div>
@@ -111,18 +113,31 @@ export function mount(view, A) {
       f.dataset.at = formStep;
       f.querySelector('#stepNext').onclick = () => {
         if (!form.name.trim()) return A.toast('Give the habit a name.');
-        if (!form.icon.trim()) return A.toast('Pick an emoji.');
+        if (!form.icon) return A.toast('Pick an icon.');
         formStep = 1; f.dataset.at = 1;
       };
       f.querySelector('#stepBack').onclick = () => { formStep = 0; f.dataset.at = 0; };
-      const sync = () => { form.icon = f.icon.value; form.name = f.name.value; form.target = f.target.value; form.start = f.start.value; };
+      const sync = () => {
+        form.name = f.name.value; form.target = f.target.value; form.start = f.start.value;
+        // Until you pick one yourself, the icon follows the name ("Reading" → book).
+        const g = !form.picked && HI().guess(form.name);
+        if (g && g !== form.icon) { form.icon = g; showIcon(); }
+      };
+      const showIcon = () => {
+        const b = f.querySelector('#icoAll');
+        b.innerHTML = form.icon ? HI().svg(form.icon) : '<i></i>';
+        b.setAttribute('aria-label', form.icon ? `Icon: ${HI().label(form.icon)}. Choose another` : 'Choose an icon');
+        f.querySelectorAll('[data-hi]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.hi === form.icon)));
+      };
+      const pick = (k) => { form.icon = k; form.picked = true; showIcon(); };
       f.addEventListener('input', (e) => {
         const t = e.target;
         if (t.dataset.ms !== undefined) form.ms[+t.dataset.ms][t.dataset.k] = t.value; else sync();
       });
       f.addEventListener('click', (e) => {
-        const em = e.target.closest('[data-emoji]'), d = e.target.closest('[data-day]'), rm = e.target.closest('[data-rm]');
-        if (em) { f.icon.value = form.icon = em.dataset.emoji; }
+        const hi = e.target.closest('[data-hi]'), d = e.target.closest('[data-day]'), rm = e.target.closest('[data-rm]');
+        if (hi) pick(hi.dataset.hi);
+        if (e.target.closest('#icoAll, #icoMore')) iconSheet(form.icon, 'Icon for the new habit', pick);
         if (d) { const bit = 1 << +d.dataset.day; if ((form.mask ^ bit) === 0) return A.toast('Keep at least one day.'); form.mask ^= bit; d.setAttribute('aria-pressed', String(!!(form.mask & bit))); }
         if (rm) { form.ms.splice(+rm.dataset.rm, 1); if (!form.ms.length) form.ms.push({ days: '', reward: '' }); habits(); }
         if (e.target.id === 'addMs') { form.ms.push({ days: '', reward: '' }); habits(); }
@@ -130,26 +145,46 @@ export function mount(view, A) {
       f.addEventListener('submit', (e) => { e.preventDefault(); sync(); confirmHabit(); });
     }
     const hl = panel.querySelector('#hl');
-    if (hl) paged('habits', hl, S().habits, (h) => `<li><span class="ico">${esc(h.icon)}</span><span class="t"><b>${esc(h.name)}</b><small>${esc(A.weekdaysText(h.weekdays))} · since ${A.shortDate(h.startDay)}</small></span><span class="r">${h.current}<small style="font-size:11px;color:var(--faint)"> / best ${h.longest}</small></span></li>`);
+    if (hl) {
+      hl.onclick = (e) => {
+        const b = e.target.closest('[data-hico]'); if (!b) return;
+        const h = S().habits.find((x) => x.id === +b.dataset.hico); if (!h) return;
+        iconSheet(HI().key(h), `Icon for ${h.name}`, async (k) => {
+          try { await A.api(`/api/admin/habits/${h.id}/icon`, { body: { icon: k } }); await A.refresh(); A.toast('Icon changed.'); }
+          catch (err) { A.toast(err.message); }
+        });
+      };
+    }
+    if (hl) paged('habits', hl, S().habits, (h) => `<li><button type="button" class="ico" data-hico="${h.id}" aria-label="Change the icon for ${esc(h.name)}" title="Change icon">${A.hicon(h)}</button><span class="t"><b>${esc(h.name)}</b><small>${esc(A.weekdaysText(h.weekdays))} · since ${A.shortDate(h.startDay)}</small></span><span class="r">${h.current}<small style="font-size:11px;color:var(--faint)"> / best ${h.longest}</small></span></li>`);
   }
 
   function confirmHabit() {
     const ms = form.ms.filter((m) => m.days || m.reward).map((m) => ({ days: +m.days, reward: m.reward.trim() }));
     if (!form.name.trim()) return A.toast('Give the habit a name.');
-    if (!form.icon.trim()) return A.toast('Pick an emoji.');
+    if (!form.icon) return A.toast('Pick an icon.');
     if (ms.some((m) => !(m.days >= 1) || !m.reward)) return A.toast('Each level needs days and a reward.');
     ms.sort((a, b) => a.days - b.days);
     const sh = A.openSheet(`<div class="sh-head"><h2>Create permanently?</h2><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
-      <div class="confirm-sum"><span class="ico" style="width:48px;height:48px;font-size:22px">${esc(form.icon)}</span><div><b style="font-size:17px">${esc(form.name)}</b>
+      <div class="confirm-sum"><span class="ico" style="width:48px;height:48px">${HI().svg(form.icon)}</span><div><b style="font-size:17px">${esc(form.name)}</b>
         <p class="hint">${esc(form.target || '—')}<br>${esc(A.weekdaysText(form.mask))} · starts ${A.shortDate(form.start)}</p></div></div>
       ${ms.length ? `<ol class="ladder">${ms.map((m, i) => `<li><span class="dot"></span><span><span class="lv">LEVEL ${i + 1} · ${m.days} DAYS</span>${esc(m.reward)}</span><span></span></li>`).join('')}</ol>` : ''}
       <p class="warn"><b>This cannot be undone.</b> Once created, a habit can never be edited or deleted. Every check-in is kept forever, and its streak can only grow by keeping it.</p>
       <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn" id="go">Create habit</button></div>`);
     sh.querySelector('#go').onclick = (e) => busy(e.target, async () => {
       await A.api('/api/admin/habits', { body: { name: form.name, icon: form.icon, target: form.target, startDay: form.start, weekdays: form.mask, milestones: ms, confirm: 'PERMANENT' } });
-      Object.assign(form, { icon: '', name: '', target: '', start: S().today, mask: 127, ms: [{ days: '', reward: '' }] });
+      Object.assign(form, { icon: '', picked: false, name: '', target: '', start: S().today, mask: 127, ms: [{ days: '', reward: '' }] });
       formStep = 0;
       A.closeSheet(); await A.refresh(); A.toast('Habit created. 始め — begin.');
+    });
+  }
+
+  // The full set of icons, in a sheet.
+  function iconSheet(current, title, onPick) {
+    const sh = A.openSheet(`<div class="sh-head"><h2>${esc(title)}</h2><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+      <div class="icon-grid">${HI().list.map((k) => `<button type="button" data-k="${k}" aria-pressed="${k === current}" aria-label="${esc(HI().label(k))}" title="${esc(HI().label(k))}">${HI().svg(k)}<small>${esc(HI().label(k))}</small></button>`).join('')}</div>`);
+    sh.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-k]'); if (!b) return;
+      A.closeSheet(); onPick(b.dataset.k);
     });
   }
 
@@ -163,8 +198,8 @@ export function mount(view, A) {
       .sort((a, b) => (b.unlocked > a.unlocked ? 1 : b.unlocked < a.unlocked ? -1 : b.days - a.days));
     panel.innerHTML = `${sideToggle('Levels', 'History')}
       ${showCol(0) ? `<div class="col"><h2><i lang="ja">褒美</i>Reward levels</h2>
-        ${hs.length > 6 ? `<select class="in" id="hsel">${hs.map((x) => `<option value="${x.id}" ${x.id === h.id ? 'selected' : ''}>${esc(x.icon)} ${esc(x.name)}</option>`).join('')}</select>`
-          : `<div class="chips">${hs.map((x) => `<button class="chip" data-h="${x.id}" aria-pressed="${x.id === h.id}">${esc(x.icon)} ${esc(x.name)}</button>`).join('')}</div>`}
+        ${hs.length > 6 ? `<select class="in" id="hsel">${hs.map((x) => `<option value="${x.id}" ${x.id === h.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
+          : `<div class="chips">${hs.map((x) => `<button class="chip" data-h="${x.id}" aria-pressed="${x.id === h.id}">${A.hicon(x)} ${esc(x.name)}</button>`).join('')}</div>`}
         <ul class="list-a" id="ml"></ul>
         <form class="row" id="mf"><label class="field" style="width:96px"><span>Days</span><input class="in" name="days" type="number" inputmode="numeric" min="${h.current + 1}" max="3650" placeholder="${h.current + 1}+" required></label>
           <label class="field grow"><span>Reward</span><input class="in" name="reward" maxlength="80" placeholder="e.g. Watch a movie" required></label>
@@ -184,7 +219,7 @@ export function mount(view, A) {
       });
     });
     const ul = panel.querySelector('#ul');
-    if (ul) paged('hist', ul, history, (m) => `<li><span class="ico">${esc(m.h.icon)}</span><span class="t"><b>${esc(m.reward)}</b><small>Level ${m.level} · ${esc(m.h.name)} · ${m.days} days</small></span><span class="r" style="font-size:12.5px">${A.shortDate(m.unlocked)}</span></li>`);
+    if (ul) paged('hist', ul, history, (m) => `<li><span class="ico">${A.hicon(m.h)}</span><span class="t"><b>${esc(m.reward)}</b><small>Level ${m.level} · ${esc(m.h.name)} · ${m.days} days</small></span><span class="r" style="font-size:12.5px">${A.shortDate(m.unlocked)}</span></li>`);
   }
 
   // ── 主題 Themes & wallpapers ──────────────────────────────────────────
@@ -523,7 +558,11 @@ export function mount(view, A) {
   }
 
   // ── lifecycle ─────────────────────────────────────────────────────────
-  const onState = () => { if (!document.querySelector('.scrim.open')) draw(); };
+  // New numbers while a dialog is open are drawn once it closes.
+  let missed = false;
+  const onState = () => { if (document.querySelector('.scrim.open')) missed = true; else draw(); };
+  const onSheetClose = () => { if (missed) { missed = false; draw(); } };
+  addEventListener('shoyo:sheetclose', onSheetClose);
   let rt;
   const onResize = () => { clearTimeout(rt); rt = setTimeout(draw, 150); };
   addEventListener('shoyo:state', onState);
@@ -533,5 +572,5 @@ export function mount(view, A) {
   const onTrack = () => { if (tab === 'music' && !document.querySelector('.scrim.open')) draw(); };
   addEventListener('shoyo:track', onTrack);
   draw();
-  return () => { removeEventListener('shoyo:track', onTrack); removeEventListener('shoyo:state', onState); removeEventListener('resize', onResize); clearInterval(poll); el.remove(); };
+  return () => { removeEventListener('shoyo:track', onTrack); removeEventListener('shoyo:state', onState); removeEventListener('shoyo:sheetclose', onSheetClose); removeEventListener('resize', onResize); clearInterval(poll); el.remove(); };
 }

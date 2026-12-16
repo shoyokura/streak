@@ -95,8 +95,10 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
 
   async function createHabit({ icon, name, target, start, skipToday, ms = [] }) {
     await page.click('[data-tab=habits]');
-    await page.fill('#hf input[name=icon]', icon);
     await page.fill('#hf input[name=name]', name);
+    // No icon given: keep the one guessed from the name. A quick pick, or the full set via "More".
+    if (icon && await page.$(`#hf [data-hi="${icon}"]`)) await page.click(`#hf [data-hi="${icon}"]`);
+    else if (icon) { await page.click('#icoMore'); await page.click(`.icon-grid [data-k="${icon}"]`); await page.waitForSelector('.icon-grid', { state: 'detached' }); }
     await page.fill('#hf input[name=target]', target);
     if (start) await page.fill('#hf input[name=start]', start);
     if (skipToday) {
@@ -116,12 +118,24 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
     await page.click('#go');
     await page.waitForFunction((n) => window.SHOYO.state.habits.some((h) => h.name === n), name);
   }
-  await createHabit({ icon: '💻', name: 'DSA', target: '2 problems, no hints', ms: [[1, 'Favourite meal'], [3, 'Watch a movie'], [15, 'New headphones']] });
-  await createHabit({ icon: '🏋️', name: 'Gym', target: 'Strength session', skipToday: true });
+  await createHabit({ icon: 'laptop', name: 'DSA', target: '2 problems, no hints', ms: [[1, 'Favourite meal'], [3, 'Watch a movie'], [15, 'New headphones']] });
+  await createHabit({ name: 'Gym', target: 'Strength session', skipToday: true });
   const tomorrow = await page.evaluate(() => { const [y, m, d] = window.SHOYO.state.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10); });
-  await createHabit({ icon: '📖', name: 'Reading', target: '20 pages', start: tomorrow });
-  await createHabit({ icon: '🗣️', name: 'Communication', target: '1 voice note, 5 min', ms: [[7, 'Café visit']] });
+  await createHabit({ name: 'Reading', target: '20 pages', start: tomorrow });
+  await createHabit({ icon: 'speech', name: 'Communication', target: '1 voice note, 5 min', ms: [[7, 'Café visit']] });
   ok('habits created through the confirmation dialog (every day, rest day, future start)');
+  const icons = await page.evaluate(() => Object.fromEntries(window.SHOYO.state.habits.map((h) => [h.name, window.HICONS.key(h)])));
+  assert.deepEqual(icons, { DSA: 'laptop', Gym: 'dumbbell', Reading: 'book', Communication: 'speech' });
+  ok('habit icons: a quick pick, guessed from the name, and from the full set');
+  // Changing a habit's icon later: only the look changes, the habit stays as created.
+  await page.click('#hl [data-hico]');
+  await page.click('.icon-grid [data-k="code"]');
+  await page.waitForFunction(() => window.SHOYO.state.habits.find((h) => h.name === 'DSA').look === 'code');
+  const dsaRow = await page.evaluate(() => window.SHOYO.state.habits.find((h) => h.name === 'DSA'));
+  assert.equal(dsaRow.icon, 'laptop', 'the habit itself is unchanged');
+  assert.equal((await post('/api/admin/habits/1/icon', { icon: 'rocket' })).status, 400);
+  assert.equal((await post('/api/admin/habits/999/icon', { icon: 'code' })).status, 404);
+  ok('a habit\'s icon can be changed in Settings (unknown icons and habits refused)');
 
   const yesterday = await page.evaluate(() => { const [y, m, d] = window.SHOYO.state.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10); });
   const back = await post('/api/admin/habits', { name: 'Backdated', icon: '⏪', startDay: yesterday, weekdays: 127, confirm: 'PERMANENT' });
@@ -584,6 +598,10 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await page.fill('#qf [name=topic]', 'Hashing'); await page.click('#qf [data-lv=easy]'); await page.fill('#qf [name=minutes]', '12');
   await page.click('#qf [type=submit]');
   await page.waitForFunction(() => (window.SHOYO.state.habits.find((h) => h.name === 'Solve') || {}).doneToday === true, null, { timeout: 8000 });
+  // Every habit on the home screen shows a line icon, none an emoji (Solve was made with 🧠).
+  const homeIcons = await page.evaluate(() => [...document.querySelectorAll('#list .habit .ico')].map((x) => ({ svg: !!x.querySelector('svg'), text: x.textContent.trim() })));
+  assert.ok(homeIcons.length >= 3 && homeIcons.every((x) => x.svg && !x.text), JSON.stringify(homeIcons));
+  assert.equal(await page.evaluate(() => window.HICONS.key(window.SHOYO.state.habits.find((h) => h.name === 'Solve'))), 'brain');
   assert.match(await page.textContent('#toast'), /Solve is kept for today/);
   await page.waitForTimeout(1500);
   const sd5 = await state();
@@ -720,7 +738,13 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
         if (await mp.$(`[data-side="${sideIdx}"]`)) { await mp.tap(`[data-side="${sideIdx}"]`); await mp.waitForTimeout(400); }
         assert.deepEqual(await clipped(), [], `${name} ${t} column ${sideIdx}: controls cut off`);
         if (t === 'habits' && sideIdx === 0 && await mp.isVisible('#stepNext')) {
-          await mp.fill('#hf input[name=icon]', '🧘'); await mp.fill('#hf input[name=name]', 'Stretch');
+          await mp.fill('#hf input[name=name]', 'Stretch');
+          // The full icon set fits the phone screen without scrolling.
+          await mp.tap('#icoMore'); await mp.waitForSelector('.icon-grid'); await mp.waitForTimeout(450);
+          const grid = await mp.evaluate(() => { const g = document.querySelector('.icon-grid'), r = g.getBoundingClientRect(), last = g.lastElementChild.getBoundingClientRect(); return { n: g.children.length, fits: last.bottom <= innerHeight && r.top >= 0, scrolls: g.scrollHeight > g.clientHeight + 1 }; });
+          assert.deepEqual(grid, { n: 37, fits: true, scrolls: false }, `${name} icon sheet`);
+          await shot(mp, `mobile-${name}-icons`);
+          await mp.tap('.icon-grid [data-k="lotus"]'); await mp.waitForSelector('.icon-grid', { state: 'detached' });
           await mp.tap('#stepNext'); await mp.waitForTimeout(300);
           assert.equal(await mp.isVisible('#create'), true);
           assert.deepEqual(await clipped(), [], `${name} habit form step 2: controls cut off`);
