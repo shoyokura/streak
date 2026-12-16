@@ -98,6 +98,18 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .when{display:flex;align-items:baseline;gap:14px;justify-content:center;margin-top:clamp(2px,1vh,10px)}
 .wk{font-family:var(--brush);font-size:clamp(24px,3.6vh,32px);line-height:1;color:rgb(var(--accent2));transition:color .8s}
 .date{font-family:var(--serif);font-size:clamp(13px,1.8vh,15px);letter-spacing:.2em;color:var(--mute);text-transform:uppercase}
+/* 期日: the nearest event, one quiet line under the date */
+.evline{display:inline-flex;align-items:baseline;gap:9px;height:28px;padding:0 14px;border-radius:99px;font-size:12.5px;color:var(--mute);letter-spacing:.04em;
+  background:rgb(var(--tint) / .28);border:1px solid rgb(var(--text) / .08);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);max-width:min(92vw,440px);transition:border-color .3s,color .3s}
+.evline:hover{border-color:rgb(var(--accent) / .45);color:rgb(var(--text))}
+.evline b{font-family:var(--brush);font-weight:400;font-size:14px;color:rgb(var(--accent));letter-spacing:0}
+.evline .evn{color:rgb(var(--text) / .92);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.evline .evt{font-variant-numeric:tabular-nums;white-space:nowrap}
+.evline .evt::before{content:'·';margin-right:9px;color:var(--faint)}
+.evline[data-kind=clock] .evt{color:rgb(var(--accent));font-weight:600;letter-spacing:.06em}
+.evline[data-kind=today]{border-color:rgb(var(--accent) / .55);box-shadow:0 0 18px rgb(var(--accent) / .25)}
+.evline[data-kind=today] .evt{color:rgb(var(--accent));font-weight:600}
+.evline[hidden]{display:none}
 .tally{display:flex;align-items:baseline;justify-content:center;gap:14px}
 .count{font-family:var(--serif);font-size:clamp(46px,8.4vh,84px);line-height:.95;letter-spacing:-.02em}
 .count small{font-size:.38em;color:var(--faint);margin-left:5px;letter-spacing:0}
@@ -182,6 +194,21 @@ main{display:flex;justify-content:center;align-items:center;min-height:0}
 .sh-head .ico svg{width:24px;height:24px}
 .sh-head h2{font-family:var(--serif);font-weight:500;font-size:25px;line-height:1.1}
 .sh-head p{color:var(--faint);font-size:13px;margin-top:3px}
+.sh-head h2 .kj{font-family:var(--brush);color:rgb(var(--accent));margin-right:10px;font-size:.85em}
+.evlist{list-style:none;display:flex;flex-direction:column}
+.evlist li{display:flex;align-items:center;gap:16px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.evlist li:last-child{border-bottom:0}
+.evlist .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.evlist .t b{font-weight:500;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.evlist .t small{font-size:12px;color:var(--faint)}
+.evlist .t .bar{margin-top:5px;height:3px}
+.evlist .r{text-align:right;font-family:var(--serif);white-space:nowrap}
+.evlist .r b{font-size:26px;font-weight:500;line-height:1}
+.evlist .r b.clock,.evlist .r b.today{font-family:var(--sans);font-size:15px;font-weight:600;color:rgb(var(--accent));font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.evlist .r small{font-size:12px;color:var(--faint);margin-left:5px}
+.evpast{margin-top:12px;font-size:12.5px;color:var(--mute);line-height:1.6}
+.evpast span{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-right:6px}
+.evpast small{color:var(--faint)}
 .x{margin-left:auto;width:36px;height:36px;flex:none;border-radius:50%;display:grid;place-items:center;color:var(--mute);border:1px solid var(--line)}
 .x:hover{color:rgb(var(--text))}
 .x svg{width:15px;height:15px}
@@ -371,6 +398,7 @@ input[type=date].in{color-scheme:inherit}
   .tabs button{padding:0 10px;font-size:12px;flex:1;justify-content:center}
   .tabs button span{display:none}
   .tabs button i{font-size:17px}
+  .tabs button{white-space:nowrap;min-width:0}
   .panel{padding:16px;gap:14px;flex-direction:column}
   .col+.col{border-left:0;padding-left:0}
   .days button{width:100%;flex:1}
@@ -546,3 +574,8 @@ input[type=date].in{color-scheme:inherit}
   .since{display:none}
 }
 @media (max-height:700px){.stats.tday{display:none}.dsa .col{gap:10px}}
+/* Six settings tabs on the narrowest phones: keep each label on one line. */
+@media (max-width:400px){.tabs{gap:0;padding:3px}.tabs button{padding:0 2px}.tabs button i{font-size:14.5px}}
+/* Tablets and narrow windows: the tabs show their kanji only, on one line. */
+.tabs button{white-space:nowrap}
+@media (min-width:721px) and (max-width:1040px){.tabs button span{display:none}.tabs button{padding:0 13px}.tabs button i{font-size:16px}}

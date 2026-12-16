@@ -38,6 +38,13 @@ A personal daily-streak page: one screen, no scrolling, cinematic anime wallpape
 - **A kept copy can't get stuck:** each kept page belongs to one version of the site, so after an update the device never shows an old page that points at files that are gone. If the page's script or styles still fail to load, the page deletes its kept copy and reloads itself once.
 - **Load timings:** each visit from your own devices sends one small report, about 25 s in or when you leave the page. It holds how long the page, habits, music and video took, plus any file that took over 0.8 s or failed. Reports go only to the Worker's logs, not the database: Cloudflare → shoyo → Observability → Logs, search for `rum`. Guests send nothing.
 
+### 期日 Events (countdowns)
+- Add a date to count down to in Settings → 期日 Events: a name, a date and an optional time (India time). Saving asks you to confirm, because **each date is locked**: the database refuses any edit or delete (`migrations/0008_events.sql`), and a date must be in the future.
+- The home screen shows your nearest event in one line under the date: days to go ("Tomorrow" the day before), then a live clock in the last 24 hours. When the moment comes there is a celebration (once per device), and the line says **Today** until midnight. `+2` means two more events are ahead.
+- Tap the line to see all events, each with a bar of time passed since you added it, plus recent past ones.
+- Up to 12 upcoming events at a time. Guest links don't see events.
+- The maths (IST calendar days, the clock, ordering) is in `public/assets/events.js`, tested by `tests/events.test.js`.
+
 ### Habit icons
 - Habits show thin line icons (from [Lucide](https://lucide.dev), ISC License) instead of emoji, in `public/assets/hicons.js`.
 - A new habit's icon follows its name as you type ("Reading" → book) until you pick one: quick picks under the name, or **···** for all 37.

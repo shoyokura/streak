@@ -78,7 +78,7 @@ async function loadState(env) {
   // DSA: days back for the heatmap, the last 7 days for pace, and this week + month for reports.
   const todayS = dayStr(today), monthFrom = parseDay(todayS.slice(0, 8) + '01');
   const periodFrom = dayStr(Math.min(monthFrom, today - weekdayIdx(today)));
-  const [habits, checkins, milestones, unlocks, media, tracks, settings, shares, dSheets, dDays, dWeek, dLog, dRows] = await env.DB.batch([
+  const [habits, checkins, milestones, unlocks, media, tracks, settings, shares, dSheets, dDays, dWeek, dLog, dRows, events] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM habits ORDER BY id'),
     env.DB.prepare('SELECT habit_id, day FROM checkins'),
     env.DB.prepare('SELECT id, habit_id, days, reward FROM milestones ORDER BY habit_id, days'),
@@ -92,6 +92,8 @@ async function loadState(env) {
     env.DB.prepare('SELECT sheet_id, SUM(n) AS n FROM dsa_solves WHERE day >= ? GROUP BY sheet_id').bind(dayStr(today - 6)),
     env.DB.prepare('SELECT id, sheet_id, n, title, link, topic, level, site, minutes, at FROM dsa_solves WHERE day = ? ORDER BY id DESC LIMIT 100').bind(todayS),
     env.DB.prepare('SELECT day, sheet_id, topic, level, SUM(n) AS n, SUM(minutes) AS m FROM dsa_solves WHERE day >= ? GROUP BY day, sheet_id, topic, level').bind(periodFrom),
+    // 期日: upcoming events, and those of the last 120 days as a record.
+    env.DB.prepare('SELECT id, name, at, created_at FROM events WHERE at > ? ORDER BY at').bind(now - 120 * DAY_MS),
   ]);
   const byHabit = new Map();
   for (const c of checkins.results) {
@@ -136,6 +138,7 @@ async function loadState(env) {
       musicMode: set.music_mode || 'random', musicId: set.music_id || '',
     },
     dsa: dsaView(set, dSheets.results, dDays.results, dWeek.results, dLog.results, dRows.results, periodFrom),
+    events: events.results.map((e) => ({ id: e.id, name: e.name, at: e.at, created: e.created_at })),
   };
   const where = settings.meta || {};
   const shareList = shares.results.map((x) => ({
@@ -172,6 +175,7 @@ function viewFor(level, loaded) {
   if (level === 'admin') return { ...s, shares: loaded.shareList, ownerLink: loaded.ownerLink };
   if (level === 'guest') {
     delete s.dsa; // the DSA tracker is yours alone
+    delete s.events; // and so are your dates
     s.media = s.media.filter((m) => m.status === 'live').map(({ error, ...m }) => m);
     s.tracks = s.tracks.filter((t) => t.status === 'live').map(({ error, ...t }) => t);
   }
@@ -568,6 +572,23 @@ function dsaDeadline(v) {
   if (t > now + 3 * 365 * DAY_MS) throw new HttpError(400, 'Pick a deadline within 3 years.');
   return t;
 }
+// 期日 Events: a date to count down to, locked once saved (the database refuses
+// edits and deletes). At most 12 upcoming at a time.
+const EVENTS_MAX = 12;
+async function createEvent(req, env) {
+  const b = await body(req);
+  if (b.confirm !== 'PERMANENT') throw new HttpError(400, 'An event must be confirmed.');
+  const name = clean(b.name, 40);
+  if (!name) throw new HttpError(400, 'Give the event a name.');
+  const at = Math.floor(Number(b.at)), now = Date.now();
+  if (!Number.isFinite(at) || at <= now + 60000) throw new HttpError(400, 'Pick a date and time in the future.');
+  if (at > now + 10 * 365 * DAY_MS) throw new HttpError(400, 'Pick a date within 10 years.');
+  const n = await env.DB.prepare('SELECT COUNT(*) AS c FROM events WHERE at > ?').bind(now).first('c');
+  if (n >= EVENTS_MAX) throw new HttpError(400, `You can count down to ${EVENTS_MAX} events at a time.`);
+  const r = await env.DB.prepare('INSERT INTO events (name, at, created_at) VALUES (?, ?, ?) RETURNING id').bind(name, at, now).first();
+  return json({ ok: true, id: r.id }, 201);
+}
+
 async function dsaCreateSheet(req, env) {
   const b = await body(req);
   const name = clean(b.name, 40), total = Math.floor(Number(b.total));
@@ -857,6 +878,7 @@ async function handle(req, env, url, p) {
         case p === '/api/admin/owner-link': return await newOwnerLink(env, url);
         case p === '/api/admin/sign-out-others': return await signOutOthers(env, url);
         case p === '/api/admin/dsa/sheets': return await dsaCreateSheet(req, env);
+        case p === '/api/admin/events': return await createEvent(req, env);
         case p === '/api/admin/dsa/settings': return await dsaSettings(req, env);
         case !!(m = p.match(/^\/api\/admin\/dsa\/sheets\/(\d{1,9})\/(deadline|total|delete)$/)):
           return await ({ deadline: dsaSetDeadline, total: dsaRaiseTotal, delete: (r, e, id) => dsaDeleteSheet(e, id) })[m[2]](req, env, +m[1]);

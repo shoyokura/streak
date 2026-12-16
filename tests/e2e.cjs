@@ -467,6 +467,59 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   assert.equal(await page.evaluate(() => window.SHOYO.state.now > Date.now() - 20000), true);
   assert.equal(st5.access, 'admin');
 
+  // ── 期日 events: locked dates to count down to ───────────────────────
+  {
+    const now = Date.now();
+    assert.equal((await post('/api/admin/events', { name: 'X', at: now + 864e5 })).status, 400, 'must be confirmed');
+    assert.equal((await post('/api/admin/events', { name: 'X', at: now - 1000, confirm: 'PERMANENT' })).status, 400, 'not in the past');
+    assert.equal((await post('/api/admin/events', { name: '  ', at: now + 864e5, confirm: 'PERMANENT' })).status, 400, 'needs a name');
+    assert.equal((await post('/api/admin/events', { name: 'X', at: now + 11 * 365 * 864e5, confirm: 'PERMANENT' })).status, 400, 'within 10 years');
+    // Through Settings: name, date, then the permanent confirmation.
+    await page.goto(BASE + '/admin'); await page.waitForSelector('.admin .tabs');
+    await page.click('[data-tab=events]'); await page.waitForSelector('#ef');
+    const day30 = await page.evaluate(() => { const [y, m, d] = window.SHOYO.state.today.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + 30)).toISOString().slice(0, 10); });
+    await page.fill('#ef input[name=name]', 'Placements');
+    await page.fill('#ef input[name=day]', day30);
+    await page.click('#evGo'); await page.waitForSelector('#go');
+    assert.match(await page.textContent('#sheet'), /in 30 days[\s\S]*cannot be undone/);
+    await page.click('#go');
+    await page.waitForFunction(() => (window.SHOYO.state.events || []).some((e) => e.name === 'Placements'));
+    await page.waitForFunction(() => /Placements[\s\S]*30\s*days/.test(document.querySelector('#evl')?.textContent || ''), null, { timeout: 8000 });
+    // A second one 2 hours away becomes the nearest: a live clock on the home screen.
+    assert.equal((await post('/api/admin/events', { name: 'Interview', at: Date.now() + 2 * 3600e3, confirm: 'PERMANENT' })).status, 201);
+    await page.goto(BASE); await page.waitForSelector('#evLine:not([hidden])');
+    const l1 = await page.evaluate(() => ({ kind: document.querySelector('#evLine').dataset.kind, name: document.querySelector('#evLine .evn').textContent, t: document.querySelector('#evLine .evt').textContent }));
+    assert.equal(l1.kind, 'clock'); assert.equal(l1.name, 'Interview'); assert.match(l1.t, /^0[12]:\d\d:\d\d \+1$/);
+    await page.waitForTimeout(1300);
+    assert.notEqual(await page.textContent('#evLine .evt'), l1.t, 'the clock ticks');
+    const scroll = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
+    assert.equal(scroll, true, 'still one screen');
+    await page.click('#evLine'); await page.waitForSelector('.evlist');
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.evlist li')].map((li) => li.textContent.replace(/\s+/g, ' ').trim()));
+    assert.equal(rows.length, 2); assert.match(rows[0], /^Interview/); assert.match(rows[1], /^Placements.*30\s*days$/);
+    await shot(page, 'events-sheet');
+    await page.click('[data-close]');
+    ok('期日 events: refused unless confirmed, future and named; locked through Settings; nearest shows on home as a live clock; all in a sheet');
+    // The moment arrives (for real: an event about a minute away).
+    const kick = await post('/api/admin/events', { name: 'Kickoff', at: Date.now() + 65e3, confirm: 'PERMANENT' });
+    assert.equal(kick.status, 201);
+    // (Seen already in the main test window, so its celebration doesn't cover later steps.)
+    const kickId = kick.body.id;
+    const cctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', storageState: await ctx.storageState() });
+    await page.evaluate((id) => localStorage.setItem('shoyo.evseen', JSON.stringify([id])), kickId);
+    const cp = await cctx.newPage();
+    await cp.goto(BASE); await cp.waitForSelector('#evLine:not([hidden])');
+    assert.equal(await cp.textContent('#evLine .evn'), 'Kickoff');
+    await cp.waitForSelector('#cele:not([hidden])', { timeout: 90000 });
+    assert.match(await cp.textContent('#celeCard'), /The day is here[\s\S]*Kickoff/);
+    await cp.click('#celeOk');
+    const l2 = await cp.evaluate(() => ({ kind: document.querySelector('#evLine').dataset.kind, t: document.querySelector('#evLine .evt').textContent }));
+    assert.deepEqual(l2, { kind: 'today', t: 'Today +2' });
+    await cp.reload(); await cp.waitForSelector('#evLine:not([hidden])'); await cp.waitForTimeout(1500);
+    assert.equal(await cp.isHidden('#cele'), true, 'celebrated once only');
+    await cctx.close();
+    ok('期日: when the moment comes, a celebration (once), and "Today" until midnight');
+  }
   // ── sharing: one-time guest links ────────────────────────────────────
   await page.goto(BASE + '/admin'); await page.waitForSelector('.admin .tabs');
   await page.click('[data-tab=share]');
@@ -492,7 +545,7 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await gp.waitForSelector('#list .habit');
   assert.equal(gposts.filter((u) => u.includes('/v/')).length, 1, 'a double tap sends one open');
   await gp.waitForTimeout(2500);
-  const gv = await gp.evaluate(() => ({ access: window.SHOYO.state.access, habits: document.querySelectorAll('#list .habit').length, nav: getComputedStyle(document.getElementById('navBtn')).visibility, shares: 'shares' in window.SHOYO.state, dsa: 'dsa' in window.SHOYO.state, dsaBtn: getComputedStyle(document.getElementById('dsaBtn')).display, video: !!document.querySelector('video'), scroll: document.documentElement.scrollHeight <= innerHeight }));
+  const gv = await gp.evaluate(() => ({ access: window.SHOYO.state.access, habits: document.querySelectorAll('#list .habit').length, nav: getComputedStyle(document.getElementById('navBtn')).visibility, shares: 'shares' in window.SHOYO.state, dsa: 'dsa' in window.SHOYO.state || 'events' in window.SHOYO.state || !document.getElementById('evLine').hidden, dsaBtn: getComputedStyle(document.getElementById('dsaBtn')).display, video: !!document.querySelector('video'), scroll: document.documentElement.scrollHeight <= innerHeight }));
   assert.deepEqual(gv, { access: 'guest', habits: gv.habits, nav: 'hidden', shares: false, dsa: false, dsaBtn: 'none', video: true, scroll: true });
   assert.ok(gv.habits > 0);
   await shot(gp, 'guest-view');
@@ -677,6 +730,8 @@ const shot = async (p, name) => SHOTS && p.screenshot({ path: `${SHOTS}/${name}.
   await op.goto(ownerUrl);
   await op.waitForSelector('#list .habit');
   assert.equal(await op.evaluate(() => window.SHOYO.state.access), 'owner');
+  // A new device shows today's 期日 celebration once (the Kickoff event): close it first.
+  await op.waitForTimeout(600); if (await op.isVisible('#cele')) await op.click('#celeOk');
   await op.click('#dsaBtn'); await op.waitForSelector('.dsa .dhero');
   await op.click('[data-act=log]');
   await op.waitForFunction(() => window.SHOYO.state.dsa.log.some((x) => x.id > 0 && x.n === 1));

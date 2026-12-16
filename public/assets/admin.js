@@ -5,6 +5,7 @@ const TABS = [
   { id: 'rewards', ja: '褒美', en: 'Rewards' },
   { id: 'themes', ja: '主題', en: 'Themes' },
   { id: 'music', ja: '音楽', en: 'Music' },
+  { id: 'events', ja: '期日', en: 'Events' },
   { id: 'share', ja: '共有', en: 'Share' },
 ];
 // Quick picks for a new habit's icon (the full set opens with "More").
@@ -82,7 +83,7 @@ export function mount(view, A) {
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); } catch (e) { A.toast(e.message); } finally { btn.disabled = false; } };
 
   function draw() {
-    ({ habits, rewards, themes, music, share })[tab]();
+    ({ habits, rewards, themes, music, events, share })[tab]();
   }
 
   // ── 習慣 Habits ───────────────────────────────────────────────────────
@@ -479,6 +480,60 @@ export function mount(view, A) {
     waiting: '<span class="badge on">Not opened</span>', opened: '<span class="badge">Opened</span>',
     expired: '<span class="badge">Expired</span>', cancelled: '<span class="badge">Cancelled</span>',
   };
+  // ── 期日 Events: dates to count down to, locked once saved ─────────────
+  const evForm = { name: '', day: '', time: '' };
+  function events() {
+    const EV = window.SHOYO_EV, now = Date.now();
+    const { ahead, past } = EV.split(S().events || [], now);
+    const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const tfmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+    const when = (e) => fmt.format(e.at) + (tfmt.format(e.at) === '00:00' ? '' : ' · ' + tfmt.format(e.at));
+    const full = ahead.filter((e) => e.st.kind !== 'today').length >= 12;
+    panel.innerHTML = `${sideToggle('New', 'Your events')}
+      ${showCol(0) ? `<form class="col" id="ef" autocomplete="off">
+        <h2><i lang="ja">新</i>New event</h2>
+        <label class="field"><span>Name</span><input class="in" name="name" maxlength="40" value="${esc(evForm.name)}" placeholder="e.g. Placements" required></label>
+        <div class="row"><label class="field grow"><span>Date</span><input class="in" type="date" name="day" min="${S().today}" value="${esc(evForm.day)}" required></label>
+          <label class="field grow"><span>Time (optional)</span><input class="in" type="time" name="time" value="${esc(evForm.time)}"></label></div>
+        <p class="hint">The home screen counts down to your nearest event: days to go, then a live clock in the last 24 hours, and a celebration when the day comes. India time.</p>
+        <span style="flex:1"></span>
+        <button class="btn" type="submit" id="evGo" ${full ? 'disabled' : ''}>${full ? '12 events ahead: the most at a time' : 'Lock this date…'}</button>
+      </form>` : ''}
+      ${showCol(1) ? `<div class="col"><h2><i lang="ja">期日</i>Your events</h2>
+        <p class="hint">Each date is locked once saved: it can't be moved or deleted.</p>
+        <ul class="list-a" id="evl"></ul>
+        ${past.length ? `<p class="hint">Past: ${past.slice(0, 3).map((e) => `${esc(e.name)} (${esc(fmt.format(e.at))})`).join(' · ')}</p>` : ''}</div>` : ''}`;
+    const evl = panel.querySelector('#evl');
+    if (evl) {
+      if (!ahead.length) evl.innerHTML = '<li><span class="t"><small>Nothing to count down to yet.</small></span></li>';
+      else paged('events', evl, ahead, (e) => `<li><span class="ico" lang="ja" style="font-family:var(--brush);color:rgb(var(--accent))">${e.st.kind === 'today' ? '今' : '日'}</span>
+          <span class="t"><b>${esc(e.name)}</b><small>${esc(when(e))}</small></span>
+          <span class="r">${e.st.kind === 'days' ? `${e.st.days}<small style="font-size:11px;color:var(--faint)"> ${e.st.days === 1 ? 'day' : 'days'}</small>` : esc(e.st.text)}</span></li>`, 58);
+    }
+    const f = panel.querySelector('#ef');
+    if (!f) return;
+    f.addEventListener('input', () => { evForm.name = f.name.value; evForm.day = f.day.value; evForm.time = f.time.value; });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = f.name.value.trim(), day = f.day.value, time = f.time.value;
+      if (!name) return A.toast('Give the event a name.');
+      if (!day) return A.toast('Pick a date.');
+      const at = EV.at(day, time);
+      if (at <= Date.now() + 60000) return A.toast('Pick a date and time in the future.');
+      const st = EV.status({ at, created: Date.now() }, Date.now());
+      const sh = A.openSheet(`<div class="sh-head"><h2>Lock this date?</h2><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+        <div class="confirm-sum"><span class="ico" lang="ja" style="width:48px;height:48px;font-family:var(--brush);font-size:20px;color:rgb(var(--accent))">期</span><div><b style="font-size:17px">${esc(name)}</b>
+          <p class="hint">${esc(when({ at }))} · ${esc(st.kind === 'clock' ? st.text + ' from now' : st.kind === 'days' && st.days > 1 ? `in ${st.days} days` : st.text.toLowerCase())}</p></div></div>
+        <p class="warn"><b>This cannot be undone.</b> Once saved, this date can never be moved or deleted. The home screen will count down to it.</p>
+        <div class="actions"><button class="btn ghost" data-close>Cancel</button><button class="btn" id="go">Lock date</button></div>`);
+      sh.querySelector('#go').onclick = (ev) => busy(ev.target, async () => {
+        await A.api('/api/admin/events', { body: { name, at, confirm: 'PERMANENT' } });
+        Object.assign(evForm, { name: '', day: '', time: '' });
+        A.closeSheet(); await A.refresh(); A.toast('Date locked. 期日 — the countdown begins.');
+      });
+    });
+  }
+
   function share() {
     const st = S(), links = st.shares || [];
     panel.innerHTML = `${sideToggle('Guest links', 'Your devices')}

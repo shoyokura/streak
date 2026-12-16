@@ -143,8 +143,65 @@
     const s = Math.floor(left / 1000);
     $('#clock').textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`;
     if (left <= 0 && S.nextReset && !syncing) refresh();
+    renderEvent();
   }
+
+  // ── 期日 Events: the nearest date you count down to, under the date ─────
+  const EV = () => window.SHOYO_EV;
+  let evShown = '';
+  function renderEvent() {
+    const el = $('#evLine');
+    if (!el) return;
+    const ahead = EV() && S.events ? EV().split(S.events, Date.now() + offset).ahead : [];
+    const e = ahead[0];
+    // Appearing or going away changes how many habits fit: lay the list out again.
+    if (el.hidden !== !e) { el.hidden = !e; if (render.ready) setTimeout(render, 0); }
+    if (!e) { evShown = ''; return; }
+    el.dataset.kind = e.st.kind;
+    const key = `${e.id}|${e.st.kind}|${ahead.length}`;
+    if (key !== evShown) {
+      evShown = key;
+      el.querySelector('.evn').textContent = e.name;
+      el.setAttribute('aria-label', `${e.name}: ${e.st.kind === 'today' ? 'today' : e.st.kind === 'clock' ? e.st.text + ' left' : e.st.text}. ${ahead.length > 1 ? `${ahead.length} events. ` : ''}Show all`);
+    }
+    // More than one ahead: "+2" after the time.
+    el.querySelector('.evt').textContent = e.st.text + (ahead.length > 1 ? ` +${ahead.length - 1}` : '');
+    // The moment arrives (or arrived since your last visit): celebrate it once.
+    for (const x of ahead) if (x.st.kind === 'today') cheerEvent(x);
+  }
+  function cheerEvent(e) {
+    let seen = [];
+    try { seen = JSON.parse(localStorage.getItem('shoyo.evseen') || '[]'); } catch {}
+    if (seen.includes(e.id)) return;
+    seen.push(e.id);
+    try { localStorage.setItem('shoyo.evseen', JSON.stringify(seen.slice(-50))); } catch {}
+    cheer({ top: '期日 · The day is here', medal: '日', title: e.name, text: `You counted down ${Math.max(1, Math.round((e.at - e.created) / 864e5))} days to today.`, btn: 'Let\'s go' });
+  }
+  function openEvents() {
+    const now = Date.now() + offset;
+    const { ahead, past } = EV().split(S.events, now);
+    const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const tfmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+    const when = (e) => fmt.format(e.at) + (tfmt.format(e.at) === '00:00' ? '' : ' · ' + tfmt.format(e.at));
+    const big = (e) => e.st.kind === 'days' ? `<b>${e.st.days}</b><small>${e.st.days === 1 ? 'day' : 'days'}</small>` : `<b class="${e.st.kind}">${esc(e.st.text)}</b>`;
+    let t = 0;
+    const sh = openSheet(`<div class="sh-head"><div><h2><span lang="ja" class="kj">期日</span>Events</h2><p>Locked once set: they can't be moved or deleted.</p></div><button class="x" data-close aria-label="Close">${ICON.x}</button></div>
+      <ul class="evlist">${ahead.map((e) => `<li data-ev="${e.id}"><div class="t"><b>${esc(e.name)}</b><small>${esc(when(e))}</small><span class="bar" aria-hidden="true"><i style="width:${(e.st.done * 100).toFixed(1)}%"></i></span></div><div class="r">${big(e)}</div></li>`).join('')}</ul>
+      ${past.length ? `<p class="evpast"><span>Past</span> ${past.slice(0, 4).map((e) => `${esc(e.name)} <small>${esc(fmt.format(e.at))}</small>`).join(' · ')}</p>` : ''}
+      ${S.access === 'admin' ? '<p class="hint">Add events in Settings → 期日 Events.</p>' : ''}`, { close: () => clearInterval(t) });
+    // Keep the live clocks moving while it is open.
+    t = setInterval(() => {
+      const n = Date.now() + offset;
+      for (const e of ahead) {
+        const li = sh.querySelector(`[data-ev="${e.id}"] .r`); if (!li) continue;
+        const st = EV().status(e, n);
+        if (st.kind === 'clock') li.innerHTML = `<b class="clock">${st.text}</b>`;
+      }
+    }, 1000);
+  }
+  $('#evLine').addEventListener('click', openEvents);
   setInterval(tick, 1000);
+  if (S.nextReset) setTimeout(tick, 0); // fill the clock at once, whichever page opened first
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Date.now() - lastSync > 60000) refresh();
   });
@@ -216,6 +273,7 @@
     renderDate(); renderTally(); tick();
     if ($('#dash').hidden) return;
     renderList(); measure(); renderList();
+    render.ready = true;
   }
   addEventListener('resize', () => { clearTimeout(render._r); render._r = setTimeout(render, 120); });
 
