@@ -37,13 +37,13 @@
   };
 
   // ── API ───────────────────────────────────────────────────────────────
-  async function api(path, opts = {}) {
+  async function api(path, opts = {}, pending = null) {
     const post = opts.body !== undefined;
-    const r = await fetch(path, {
+    const r = await (pending || fetch(path, {
       method: post ? 'POST' : 'GET', credentials: 'same-origin',
       headers: post && !opts.raw ? { 'content-type': 'application/json' } : (opts.headers || {}),
       body: post ? (opts.raw ? opts.body : JSON.stringify(opts.body)) : undefined,
-    });
+    }));
     const data = await r.json().catch(() => ({}));
     if (r.status === 401 && S.access !== 'guest') {
       // Signed out (or settings locked again): drop the kept copy, then reload.
@@ -67,13 +67,31 @@
   const guest = S.access === 'guest';
   if (guest) root.dataset.guest = '';
   let syncing = null;
+  // New numbers wait while a habit is being held or checked in, so the list is not
+  // redrawn under your finger; check-ins made here always show, even if the
+  // numbers were fetched a moment before them.
+  let busy = 0, pendingS = null;
+  const kept = new Map();
+  function apply(s) {
+    if (busy) { pendingS = s; return; }
+    pendingS = null;
+    for (const h of s.habits || []) {
+      const k = kept.get(h.id);
+      if (k && k.day === s.today && !h.doneToday) Object.assign(h, k.streak, { doneToday: true });
+    }
+    S = s; offset = s.now - Date.now(); lastSync = Date.now(); mark('fresh');
+    if (stale) { stale = false; delete root.dataset.stale; }
+    render(); window.SHOYO_MUSIC?.update(s); dispatchEvent(new CustomEvent('shoyo:state'));
+  }
+  const idle = (n) => { busy = Math.max(0, busy + n); if (!busy && pendingS) apply(pendingS); };
   function refresh() {
     if (guest) return Promise.resolve(); // a guest view is a snapshot: no further requests
-    syncing = syncing || api('/api/state').then((s) => {
-      S = s; offset = s.now - Date.now(); lastSync = Date.now(); mark('fresh');
-      if (stale) { stale = false; delete root.dataset.stale; }
-      render(); window.SHOYO_MUSIC?.update(s); dispatchEvent(new CustomEvent('shoyo:state'));
-    }).catch(() => {}).finally(() => { syncing = null; });
+    if (syncing) return syncing;
+    // The first time, use the request the page already started in its first lines.
+    const early = window.__SP; window.__SP = null;
+    syncing = api('/api/state', {}, early).then(apply)
+      .catch(() => early ? api('/api/state').then(apply) : null).catch(() => {})
+      .finally(() => { syncing = null; });
     return syncing;
   }
 
@@ -203,19 +221,23 @@
   const HOLD = reduce ? 250 : 600;
   let holdTimer = null;
   const habitOf = (li) => (S.habits || []).find((x) => x.id === +li.dataset.id);
-  function cancelHold(b) { clearTimeout(holdTimer); holdTimer = null; b && b.classList.remove('holding'); }
+  function cancelHold(b) { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; idle(-1); } b && b.classList.remove('holding'); }
   listEl.addEventListener('pointerdown', (e) => {
     const b = e.target.closest('.chk'); if (!b) return;
     const li = b.closest('.habit'), h = habitOf(li);
     if (!h) return;
     if (guest) { toast('View only'); return; }
-    if (stale) { toast('Syncing…'); refresh(); return; }
+    // Before the latest numbers arrive, a hold still works: the server decides the
+    // day and ignores repeats. Only a copy from before midnight has to wait.
+    if (stale) refresh();
+    if (dayOver()) { toast('Syncing…'); return; }
     if (h.doneToday) { li.classList.remove('nudge'); void li.offsetWidth; li.classList.add('nudge'); toast('Kept for today · sealed until midnight'); return; }
     if (!h.requiredToday) { toast(h.started ? 'Rest day — nothing to do today.' : `Begins on ${shortDate(h.startDay)}.`); return; }
     e.preventDefault();
     b.setPointerCapture?.(e.pointerId);
     b.classList.add('holding');
-    holdTimer = setTimeout(() => { cancelHold(b); complete(h, li); }, HOLD);
+    busy++;
+    holdTimer = setTimeout(() => { holdTimer = null; b.classList.remove('holding'); complete(h, li); idle(-1); }, HOLD);
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     listEl.addEventListener(ev, (e) => { const b = e.target.closest?.('.chk'); if (b && b.classList.contains('holding')) cancelHold(b); });
@@ -226,12 +248,14 @@
     if (!b || (e.key !== ' ' && e.key !== 'Enter')) return;
     e.preventDefault();
     const li = b.closest('.habit'), h = habitOf(li);
-    if (!h || guest || stale || h.doneToday || !h.requiredToday) return;
+    if (!h || guest || dayOver() || h.doneToday || !h.requiredToday) return;
     complete(h, li);
   });
 
   async function complete(h, li) {
     if (h._busy) return; h._busy = true;
+    busy++;
+    const day = S.today;
     const num = li.querySelector('.num');
     li.classList.add('done', 'burst');
     li.querySelector('.chk').setAttribute('aria-checked', 'true');
@@ -241,6 +265,7 @@
     try {
       const r = await api('/api/checkin', { body: { habitId: h.id } });
       Object.assign(h, r.streak);
+      kept.set(h.id, { day, streak: r.streak });
       setTimeout(() => { num.classList.remove('roll'); num.innerHTML = `<span><span>${pad(h.current)}</span><span>${pad(h.current + 1)}</span></span>`; li.classList.remove('burst'); }, 900);
       if (r.unlocked?.length) setTimeout(() => celebrate(h, r.unlocked), 850);
       setTimeout(refresh, 1600);
@@ -249,7 +274,7 @@
       li.classList.remove('done', 'burst'); num.classList.remove('roll');
       li.querySelector('.chk').setAttribute('aria-checked', 'false');
       toast(e.message); refresh();
-    } finally { h._busy = false; }
+    } finally { h._busy = false; setTimeout(() => idle(-1), 950); } // after the stamp animation
   }
 
   // ── Sheet (modal) ─────────────────────────────────────────────────────
@@ -376,9 +401,12 @@
     layer.appendChild(v);
     v.play().catch(() => {});
   }
+  let showSeq = 0;
   function showMedia(m, instant) {
     if (!m) return;
     curMedia = m;
+    // Only the latest choice counts: a quick second tap replaces a first one still loading.
+    const my = ++showSeq;
     const layer = instant ? layers[cur] : layers[1 - cur];
     const img = layer.querySelector('img');
     const p = portrait();
@@ -387,7 +415,15 @@
     if (m.lqip && instant) $('#stage').style.backgroundImage = `url("${m.lqip}")`;
     const src = m.base + (p ? 'm.webp' : 'd.webp');
     const go = () => {
-      if (!instant) { layer.classList.add('on'); layers[cur].classList.remove('on'); const old = layers[cur]; cur = 1 - cur; setTimeout(() => old.querySelector('video')?.remove(), 1800); }
+      if (my !== showSeq) return;
+      if (!instant && !layer.classList.contains('on')) {
+        const old = layers[cur];
+        layer.classList.add('on'); old.classList.remove('on'); cur = 1 - cur;
+        // Remove the outgoing video once it has faded, and only that one: by then
+        // this layer may already be showing the next theme's video.
+        const ov = old.querySelector('video');
+        if (ov) setTimeout(() => { if (!old.classList.contains('on')) ov.remove(); }, 1800);
+      }
       applyPalette(m); startVideo(layer, m);
     };
     if (instant) img.addEventListener('load', () => mark('poster'), { once: true });

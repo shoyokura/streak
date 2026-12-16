@@ -71,6 +71,12 @@ addEventListener('load', function () { setTimeout(function () { if (!window.SHOY
     document.head.appendChild(l);
   }
   if (location.pathname.indexOf('/admin') === 0) r.dataset.view = 'admin';
+  // A copy kept on this device carries older numbers: ask for the latest now,
+  // before the app script has even loaded.
+  if (B.access && B.access !== 'guest' && !(B.now && Math.abs(Date.now() - B.now) <= 15000) && window.fetch) {
+    window.__SP = fetch('/api/state', { credentials: 'same-origin' });
+    window.__SP.catch(function () {});
+  }
 })();
 </script>
 </head>
